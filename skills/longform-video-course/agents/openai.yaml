@@ -1,4 +1,4 @@
 interface:
   display_name: "长视频精读课制作与审校"
-  short_description: "将技术报告讲成可复习的长视频，逐句校音、核对公式和原文覆盖"
-  default_prompt: "请用 $longform-video-course 把这份技术报告做成带章节和字幕的中文长视频精读课，并核对口播与全文重点。"
+  short_description: "将报告做成可复习的长视频，按口播同步推导动画，先验难段再校音核文"
+  default_prompt: "请用 $longform-video-course 把这份技术报告做成中文长视频精读课，先用一个难点验收口播和分步动画，再制作全课并核对原文覆盖。"

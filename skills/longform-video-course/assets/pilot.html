@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>样片验收</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f9f8f2;color:#142f33;font:16px/1.6 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+:root{--green:#006b5f;--line:#c7d9d0;--sub:#4c6867;--tint:#e1efe8;--red:#a63d12}
+main{max-width:1470px;margin:auto;padding:0 4% 42px}header,nav,.bar,.footer,.tools,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.footer,.bar{justify-content:space-between}header{min-height:64px;border-bottom:1px solid var(--line);font-size:14px;color:var(--green);font-weight:bold;padding:10px 0}
+a{color:var(--green);text-underline-offset:4px}header a{text-decoration:none}h1{font-size:clamp(25px,2.1vw,34px);line-height:1.4;margin:24px 0 8px}p{margin:0 0 12px}
+h2{font-size:19px;line-height:1.5;margin:0}small,.sub{color:var(--sub);font-size:14px}button,input,textarea{font:inherit;color:inherit}button,.file{cursor:pointer;padding:8px 14px;background:#fff;border:1px solid var(--line);border-radius:7px;font-weight:600;min-height:40px;text-decoration:none}
+button:hover,.file:hover{background:var(--tint)}button:focus-visible,textarea:focus-visible,input:focus-visible,a:focus-visible,.file:focus-within{outline:3px solid #e68d55;outline-offset:2px}
+button[aria-pressed=true],#export,.primary{background:var(--green);border-color:var(--green);color:white}
+nav{margin:21px 0 14px;gap:7px}nav button{padding:9px 20px}
+nav span{font-size:13px;margin-right:7px}#progress{margin-left:auto;font-size:14px;color:var(--sub)}
+.layout{display:grid;grid-template-columns:minmax(0,2.35fr) minmax(305px,1fr);gap:30px;align-items:start}.layout>*{min-width:0}
+#viewport{background:#123437;display:grid;place-items:center;border-radius:10px;overflow:hidden;position:relative}#stage{display:block;position:relative;width:100%}
+#stage.phone{width:min(100%,390px);margin:clamp(12px,6vw,80px) 0;box-shadow:0 0 0 5px #416164;border-radius:9px;overflow:hidden}video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;cursor:pointer}
+#mask{position:absolute;inset:0;background:#123437;color:#d4e9df;display:grid;place-items:center;font-size:22px}
+.tools{background:#123437;color:#fff;width:100%;padding:10px 15px;border-top:1px solid #496164;gap:11px}.tools button{background:transparent;color:white;border:none;min-height:36px;padding:5px 8px;font-size:15px}.tools button:hover{color:#aae8cc}
+#seek{flex:1;min-width:64px;width:100%;accent-color:#8bd7bc;cursor:pointer}#clock{font:14px Consolas,monospace}#read{margin:15px 0 14px;padding:13px 17px;border-left:4px solid #347469;background:#ecf1e9;min-height:54px}
+aside{padding-left:22px;border-left:1px solid var(--line)}#question{margin:6px 0 14px;color:var(--sub);font-size:15px;min-height:46px}
+#choices{display:flex;gap:6px;flex-wrap:wrap}#choices button{font-size:14px;padding:6px 12px}#choices button[data-result=fix][aria-pressed=true]{background:var(--red);border-color:var(--red)}
+label{font-size:14px}textarea{margin:8px 0 10px;width:100%;min-height:93px;resize:vertical;border:1px solid #abbeb7;background:white;border-radius:7px;padding:10px}
+#pin{font-size:13px;min-height:32px;padding:4px 9px;margin:15px 0 0}#position{padding-top:15px;font:14px Consolas,monospace;color:var(--green)}
+#events{border-top:1px solid var(--line);max-height:244px;overflow:auto;scrollbar-width:thin;margin-top:8px}
+#events button{display:grid;width:100%;grid-template-columns:110px 1fr;gap:8px;border:0;background:transparent;border-bottom:1px solid var(--line);border-radius:0;text-align:left;font-size:14px;padding:9px;word-break:break-word;font-weight:500}
+#events time{font:14px/1.65 Consolas,monospace;color:var(--sub)}#events button:hover,#events button[aria-current=true]{background:var(--tint)}#events button[aria-current=true]{border-left:4px solid var(--green);padding-left:5px}
+.footer{border-top:1px solid var(--line);padding-top:18px;margin-top:20px;font-size:14px}.file{position:relative;overflow:hidden}.file input{opacity:0;position:absolute;inset:0;width:100%;cursor:pointer}
+#message{color:var(--red);font-size:14px;overflow-wrap:anywhere}#report{font-size:14px;color:var(--sub)}#report b{color:var(--green)}#origin{font:13px Consolas,monospace}
+[hidden]{display:none!important}
+@media(max-width:1020px){.layout{grid-template-columns:1fr;gap:10px}aside{padding:14px 0 0;border-left:0;border-top:1px solid var(--line)}#question{min-height:0}#read{margin-bottom:3px}#stage.phone{margin:24px 0}}
+@media(max-width:640px){main{padding:0 14px 20px}header{gap:5px}nav{gap:4px;margin-top:14px}nav button{font-size:14px;padding:7px 9px}nav span{display:none}#progress{margin-left:0;flex-basis:100%}h1{margin-top:18px;font-size:23px}.tools{gap:4px;padding:6px 8px}.tools button{font-size:13px;padding:4px}#clock{font-size:12px}.footer{gap:8px}.row{gap:8px}#stage.phone{margin:0;border-radius:0}}
+</style></head><body><main>
+<header><span>长视频精读课　 /　 样片验收</span><div class="row"><a href="clip/study.html" target="_blank" rel="noopener">试用学习页 ↗</a><a href="check/report.json" target="_blank" rel="noopener">技术报告 ↗</a></div></header>
+<h1 id="title"></h1><div id="report"></div>
+<nav aria-label="检查方式"><button data-mode="silent"><span>01</span>静音看图</button><button data-mode="sound"><span>02</span>带声同步</button><button data-mode="phone"><span>03</span>窄屏阅读</button><output id="progress"></output></nav>
+<div class="layout"><section aria-label="试播">
+<div id="viewport"><div id="stage"><video id="video" src="clip/course.mp4" playsinline muted preload="auto" aria-label="播放样片"></video><div id="mask" hidden>只听口播</div></div>
+<div class="tools"><button id="play">播放</button><button id="reset">重播</button><input id="seek" type="range" step="0.001" min="0" aria-label="播放秒数"><output id="clock"></output><button id="hide" hidden>遮住画面</button></div></div>
+<div id="read"></div>
+<div class="bar"><p id="guide" class="sub"></p><a class="sub" href="plan/steps.csv" id="csv">查看时间表</a></div>
+</section>
+<aside>
+<h2 id="dimension"></h2><p id="question"></p>
+<div id="choices" role="group" aria-label="本项判断"><button data-result="pending">未检查</button><button data-result="pass">通过</button><button data-result="fix">需修改</button></div>
+<div class="row"><button id="pin">记下此刻</button><time id="position"></time></div>
+<textarea id="note" aria-label="判断依据或问题" placeholder="写下检查依据，或需要修改的画面、口播与词语。"></textarea>
+<div class="bar"><b>定位讲解</b><small id="count"></small></div><div id="events"></div>
+</aside></div>
+<div class="footer"><div><div>检查记录与本次成片绑定　<span id="origin"></span></div><small>在关闭页面前导出。技术检查不能代替听辨、看图和原文核对。</small></div>
+<div class="row"><label class="file">恢复记录<input id="load" type="file" accept=".json,application/json"></label><button id="export">导出记录</button></div></div>
+<p id="message" role="status"></p>
+</main>
+<script id="data" type="application/json">__PILOT_DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),data=JSON.parse($("data").textContent),v=$("video");
+const info={
+ silent:["静音看图","没有声音时，能看懂输入怎样变成输出吗？检查突跳、遮挡与答案提前出现。","暂停后点右侧时间，逐步检查同一对象的位置和变化。"],
+ sound:["带声同步","听到关键数字、单位或否定词时，图形和字幕是否同时到位？遮住画面再听一次。","重点回听数字、术语和跨句衔接。遮住画面也会暂时收起提示。"],
+ phone:["窄屏阅读","画面缩到手机宽度后，符号、单位和小数点能否看清？结果的停留时间够吗？","视频区域最大 390 像素宽。这里模拟窄屏，未测试手机实机。"]};
+const keys=Object.keys(info);
+let checks=Object.fromEntries(keys.map(k=>[k,{verdict:"pending",tick:0,note:""}]));
+let mode="silent",hidden=false,active=-1,anim=null;
+const now=()=>Math.min(data.ticks-1,Math.max(0,Math.floor(v.currentTime*data.fps+1e-5)));
+function fmt(t){return (t/data.fps).toFixed(2)+" 秒"}
+function mark(){checks[mode].tick=now();$("position").textContent=fmt(now())}
+function redraw(){
+ const c=checks[mode];$("note").value=c.note;$("position").textContent=fmt(c.tick);
+ for(const b of document.querySelectorAll("[data-result]"))b.setAttribute("aria-pressed",b.dataset.result===c.verdict);
+ const done=keys.filter(k=>checks[k].verdict!=="pending"&&checks[k].note.trim()).length;
+ const fix=keys.filter(k=>checks[k].verdict==="fix").length;
+ $("progress").textContent=done+" / 3 项已记录　"+fix+" 项需修改";
+}
+function update(){
+ const t=now();$("clock").textContent=fmt(t);$("seek").value=v.currentTime;
+ $("play").textContent=v.paused?"播放":"暂停";
+ const i=data.points.findLastIndex(p=>p.t<=t);
+ if(active!==i){
+   const btn=$("events").children[i];$("events").children[active]?.removeAttribute("aria-current");
+   if(btn){btn.setAttribute("aria-current","true");if(!$("events").matches(":hover"))$("events").scrollTop=btn.offsetTop-$("events").firstElementChild.offsetTop-60}
+   active=i;
+ }
+ const item=data.points[i],text=hidden?"请听声音，先记下听到的内容。":(!item||item.end<=t?"当前为过渡或思考时间。":item.caption);
+ if($("read").textContent!==text)$("read").textContent=text;
+}
+function cover(h){
+ hidden=h;$("mask").hidden=!h;$("hide").textContent=h?"显示画面":"遮住画面";
+ $("events").hidden=h;$("csv").hidden=h||!data.checked;$("count").hidden=h;
+ update()
+}
+function select(k){
+ v.pause();mode=k;v.muted=k==="silent";$("stage").classList.toggle("phone",k==="phone");
+ $("hide").hidden=k!=="sound";cover(false);
+ for(const b of document.querySelectorAll("[data-mode]"))b.setAttribute("aria-pressed",b.dataset.mode===k);
+ [$("dimension").textContent,$("question").textContent,$("guide").textContent]=info[k];
+ redraw()
+}
+$("title").textContent=document.title=data.title+" · 样片";
+$("origin").textContent=data.movie.slice(0,12);
+$("report").textContent=[data.status,fmt(data.ticks),data.sentences+" 句口播",data.captions+" 个字幕状态",data.checked+" 帧动作比对"].join("　·　");
+$("count").textContent=data.points.length+" 处";$("seek").max=data.ticks/data.fps;
+data.points.forEach((p,i)=>{
+ const b=document.createElement("button"),t=document.createElement("time"),s=document.createElement("span");
+ t.textContent=p.stamp;s.textContent=p.id+"　"+p.word;b.append(t,s);b.title=p.scene+"　"+p.source;
+ b.onclick=()=>{v.pause();v.currentTime=p.t/data.fps+.0001;update()};$("events").append(b)
+});
+for(const b of document.querySelectorAll("[data-mode]"))b.onclick=()=>select(b.dataset.mode);
+for(const b of document.querySelectorAll("[data-result]"))b.onclick=()=>{checks[mode].verdict=b.dataset.result;redraw()};
+$("note").oninput=e=>{checks[mode].note=e.target.value;const done=keys.filter(k=>checks[k].verdict!=="pending"&&checks[k].note.trim()).length;
+ $("progress").textContent=done+" / 3 项已记录　"+keys.filter(k=>checks[k].verdict==="fix").length+" 项需修改"};
+$("pin").onclick=mark;$("hide").onclick=()=>cover(!hidden);
+function play(){v.play().catch(()=>$("message").textContent="未能播放，请检查 clip/course.mp4。")}
+$("play").onclick=v.onclick=()=>v.paused?play():v.pause();$("reset").onclick=()=>{v.currentTime=0;play()};
+$("seek").oninput=e=>{v.currentTime=Number(e.target.value);update()};
+function loop(){update();if(!v.paused)anim=requestAnimationFrame(loop)}
+v.onplay=()=>{cancelAnimationFrame(anim);loop()};v.onpause=v.onseeked=v.onloadedmetadata=v.ontimeupdate=update;
+$("export").onclick=()=>{
+ if(keys.some(k=>checks[k].verdict!=="pending"&&!checks[k].note.trim())){$("message").textContent="请为已检查项填写判断依据或待修说明。";return}
+ const payload=JSON.stringify({version:1,movie:data.movie,timeline:data.timeline,checks},null,2);
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([payload],{type:"application/json"}));
+ a.download="pilot-"+data.movie.slice(0,12)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ $("message").textContent="已请求保存本次检查记录。"
+};
+$("load").onchange=async e=>{
+ try{
+   const file=e.target.files[0];if(!file)return;
+   const obj=JSON.parse(await file.text());
+   if(obj.version!==1||obj.movie!==data.movie||obj.timeline!==data.timeline||Object.keys(obj.checks).length!==3||!keys.every(k=>{
+      const c=obj.checks[k];return c&&["pending","pass","fix"].includes(c.verdict)&&Number.isInteger(c.tick)&&c.tick>=0&&c.tick<data.ticks&&typeof c.note==="string"&&(c.verdict==="pending"||c.note.trim())
+   }))throw Error();
+   checks=obj.checks;redraw();$("message").textContent="已恢复本片记录。"
+ }catch{$("message").textContent="记录与本次样片不符或格式不正确。"}finally{e.target.value=""}
+};
+select("silent");
+</script></body></html>

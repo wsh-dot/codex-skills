@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tempfile
 
+import board
+from steps import subtitles
 from course import (FPS, digest, metadata, output, read, require, run, sha, srt, write)
 
 W, H, FOOT = 1920, 1080, 872
@@ -67,11 +69,15 @@ class Design:
         pen.text(xy, text, font=font, anchor=anchor, fill=color, stroke_width=stroke, stroke_fill=color)
 
     @lru_cache(maxsize=4)
-    def caption(self, text):
+    def caption(self, text, layout=""):
         from PIL import Image, ImageDraw
         box = Image.new("RGB", (W, H - FOOT), INK)
         if text:
             pen = ImageDraw.Draw(box)
+            visible = text
+            if layout:
+                require(layout.startswith(text),"逐步字幕前缀与后续文字不符")
+                text = layout
             if self.font(53).getlength(text) <= 1700:
                 rows = [text]
             else:
@@ -86,7 +92,13 @@ class Design:
                 rows = [text[:cut], text[cut:]]
             pt = min(self.fit(t, 1700, 53, 43).size for t in rows)
             for i, row in enumerate(rows):
-                self.label(pen, (960, 102 + (2*i+1-len(rows))*36), row, 1700, pt, pt, "white", "mm")
+                y = 102 + (2*i+1-len(rows))*36
+                if not layout:
+                    self.label(pen, (960, y), row, 1700, pt, pt, "white", "mm")
+                else:
+                    part, visible = visible[:len(row)], visible[len(row):]
+                    if part:
+                        self.label(pen,(960-self.font(pt).getlength(row)/2,y),part,1700,pt,pt,"white","lm")
         return box
 
     def opening(self, plan, ch, index, f):
@@ -117,7 +129,9 @@ class Design:
             self.label(p, (1798, 75), q["tag"], 400, 35, 27, GREY, "rm")
         p.line((122, 134, 1798, 134), "#B3C5BD", 2)
         self.label(p, (122, 222), q["title"], 1676, 71, 45, INK, "lm", 1)
-        if q.get("frames"):
+        if q.get("stage"):
+            board.draw(self,p,q,tick)
+        elif q.get("frames"):
             active = next(a for a in reversed(q["frames"]) if a["tick"] <= tick)
             with Image.open(root / active["image"]) as raw:
                 art = ImageOps.exif_transpose(raw).convert("RGBA")
@@ -156,7 +170,9 @@ def chapter_frames(design, plan, ch, index, cues, root):
         start = q["start"] - ch["start"]
         sub = q["sub_end"] - q["start"]
         span = q["end"] - q["start"]
-        keys = {0} | {a["tick"] for a in q.get("frames", [])}
+        parts = list(subtitles([q]))
+        keys = {0} | {a["tick"] for a in q.get("frames", [])} | board.ticks(q)
+        keys.update(p["start"]-q["start"] for p in parts)
         if q.get("bars"):
             keys.update(range(0, min(19, sub), 2))
             keys.add(min(18, sub-1))
@@ -167,10 +183,12 @@ def chapter_frames(design, plan, ch, index, cues, root):
                 im = design.board(root, ch, q, k)
             else:
                 im = im.copy()
-            im.paste(design.caption(q["caption"] if k < sub else ""), (0, FOOT))
+            part = next(p for p in reversed(parts) if p["start"] <= k+q["start"])
+            cap = design.caption(part["caption"], part["layout"]) if k < sub else design.caption("")
+            im.paste(cap, (0, FOOT))
             yield start + k, im, k == 0
 
-def encode(path, frames, total):
+def encode(path, frames, total, continuous=False):
     import av
     pending = {}
     with av.open(str(path), "w", options={"video_track_timescale": "24000"}) as sink:
@@ -188,12 +206,14 @@ def encode(path, frames, total):
             k, im, key = item
             require(0 <= k < end <= total, f"图帧时间不连续 {k} 到 {end}")
             frame = av.VideoFrame.from_image(im).reformat(format="yuv420p")
-            frame.pts, frame.time_base = k, TB
-            pending[k] = end - k
-            if key:
-                frame.pict_type = av.video.frame.PictureType.I
-            for packet in st.encode(frame):
-                push(packet)
+            # 大间隔变帧率素材在部分浏览器会跨过短动作。分步章节保持恒定帧距。
+            # 停留段只绘制、转色一次，复用同一帧的像素，不缓存整章图像。
+            for t in (range(k,end) if continuous else [k]):
+                frame.pts, frame.time_base = t, TB
+                pending[t] = 1 if continuous else end-k
+                frame.pict_type = av.video.frame.PictureType.I if key and t==k else av.video.frame.PictureType.NONE
+                for packet in st.encode(frame):
+                    push(packet)
 
         prev = next(frames)
         require(prev[0] == 0, "章首缺帧")
@@ -222,8 +242,13 @@ def study(plan, include_pdf=False):
     data = dict(pdf=include_pdf, title=plan["title"], fps=FPS, chapters=plan["chapters"],
                 evidence=[{k:e[k] for k in ("id", "mode", "label", "point", "pages", "limit") if k in e}
                           for e in plan["evidence"] if e["mode"] != "omit"],
-                cues=[{k:q[k] for k in ("id","chapter","title","start","stop","end","caption","refs","quiz","old_start") if k in q}
+                cues=[{k:q[k] for k in ("id","chapter","title","start","stop","sub_end","end","caption","refs","quiz","old_start","parts") if k in q}
                       for q in plan["cues"]])
+    for item,q in zip(data["cues"],plan["cues"]):
+        if q.get("actions"):
+            item["lastAction"] = q["actions"][-1]["tick"]
+        if item.get("parts"):
+            item["parts"] = [dict(tick=p["tick"],text=p["text"]) for p in item["parts"]]
     safe = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     template = STUDY.read_text(encoding="utf-8")
     require(template.count("__COURSE_DATA__") == 1, "离线学习页模板缺失")
@@ -248,6 +273,8 @@ def main():
     require(plan["fps"] == FPS and plan["version"] == 1, "时间轴版本不兼容")
     manifest = root / plan["manifest"]
     require(sha(manifest) == plan["manifest_sha256"], "脚本已修改，请重跑 plan")
+    if plan.get("timings"):
+        require(sha(root / plan["timings"]) == plan["timings_sha256"], "关键词时间已修改，请重跑 plan")
     original = None
     if args.include_pdf:
         info = read(manifest).get("source")
@@ -260,12 +287,14 @@ def main():
     by_ch = defaultdict(list)
     for q in plan["cues"]:
         by_ch[q["chapter"]].append(q)
+        if q.get("actions"):
+            require(sha(root / q["wav"])==q["sha256"], f'{q["id"]} 关键词绑定的音频已更换，请重新定位')
         for a in q.get("frames", []):
             require(sha(root / a["image"]) == a["sha256"], f'{q["id"]} 图帧已变化，请重跑 plan')
     cache = (args.cache or root / "render-cache").resolve()
     cache.mkdir(parents=True, exist_ok=True)
     font_sha = sha(font)
-    generation = [sha(__file__), av.__version__, PIL.__version__, font_sha, FPS, plan["title"], len(plan["chapters"])]
+    generation = [sha(__file__), sha(board.__file__), sha(Path(__file__).with_name("steps.py")), av.__version__, PIL.__version__, font_sha, FPS, plan["title"], len(plan["chapters"])]
     concat = ["ffconcat version 1.0"]
     with output(args.out) as out, tempfile.TemporaryDirectory(dir=cache) as work:
         tmp = Path(work)
@@ -273,13 +302,14 @@ def main():
             cues = by_ch[ch["id"]]
             total = ch["end"] - ch["start"]
             track = [[q["start"]-ch["start"], q["sub_end"]-q["start"], q["end"]-q["start"], q["caption"], q["visual"]] for q in cues]
-            key = digest([generation, ch["title"], total, ch["body"]-ch["start"], track])
+            continuous = any(q.get("stage") or q.get("actions") for q in cues)
+            key = digest([generation, i, ch["title"], total, ch["body"]-ch["start"], continuous, track])
             path, meta = cache / (key + ".mp4"), cache / (key + ".json")
             cached = path.is_file() and meta.is_file() and read(meta).get("sha256") == sha(path)
             if not cached:
                 part = tmp / "writing.mp4"
                 frames = chapter_frames(design, plan, ch, i, cues, root)
-                encode(part, frames, total)
+                encode(part, frames, total, continuous)
                 write(tmp / "writing.json", dict(sha256=sha(part)))
                 os.replace(part, path)
                 os.replace(tmp / "writing.json", meta)
@@ -308,7 +338,8 @@ def main():
             require(sha(out / "source.pdf") == plan["source_sha256"], "学习页原文副本指纹异常")
         write(out / "study.html", study(plan, bool(original)))
         write(out / "render.json", {"font_sha256":font_sha, "timeline_sha256":sha(root / "timeline.json"),
-                                    "movie_sha256":sha(out / "course.mp4"), "renderer_sha256":sha(__file__)})
+                                    "movie_sha256":sha(out / "course.mp4"), "renderer_sha256":sha(__file__),
+                                    "board_sha256":sha(board.__file__), "steps_sha256":sha(Path(__file__).with_name("steps.py"))})
     print(f"已生成 {args.out}，请用 verify.py 核验成片并回听。")
 
 

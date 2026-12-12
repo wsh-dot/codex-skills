@@ -37,6 +37,8 @@ aside{display:flex;flex-direction:column;height:clamp(480px,74vh,1000px);border-
 #search,#chapter{width:100%;padding:10px 12px;border:1px solid #b6c6bf;border-radius:5px;margin-bottom:10px;background:#fffefa}
 #count{color:var(--muted);font-size:14px}
 #auto{margin:0 6px 0 0}label{display:flex;align-items:center;font-size:15px}
+[hidden]{display:none!important}#guided{margin:0 0 12px;align-items:flex-start}#review{margin:6px 7px 0 0}
+#guided small{color:var(--muted);display:block}#current{min-height:1.65em}
 div.bar{display:flex;justify-content:space-between;gap:10px;margin:4px 0 12px;align-items:center}
 #list{overflow:auto;min-height:0;scrollbar-width:thin}
 #list button{display:block;width:100%;border-top:1px solid var(--line);text-align:left;padding:11px 12px;border-radius:0;overflow-wrap:anywhere}
@@ -70,6 +72,7 @@ div.bar{display:flex;justify-content:space-between;gap:10px;margin:4px 0 12px;al
 <select id="chapter" aria-label="按章节跳转"></select>
 <input id="search" type="search" placeholder="搜索讲稿、原文定位或时间" aria-label="检索全部课程">
 <div class="bar"><label title="自测完成前收起课后材料。关闭后可自由查看。"><input type="checkbox" id="auto" checked>自测时暂停</label><span id="count"></span></div>
+<label id="guided" hidden><input type="checkbox" id="review"><span>复习时显示全文<small>默认只检索已讲内容。展开全文会暂时关闭自测暂停。</small></span></label>
 <div id="list" aria-label="按句回看"></div>
 </aside></div>
 </main>
@@ -107,17 +110,48 @@ const extra=data.evidence.filter(e=>e.mode==="companion");
 $("appendix").hidden=!extra.length;evidenceList("extra",extra);
 const lookup=cues.map(q=>[q.id,q.title,q.caption,time(seconds(q.start)),q.old_start!=null?time(seconds(q.old_start)):"",
  ...q.refs.map(k=>label(evidence.get(k)))].join(" ").toLowerCase());
+const staged=cues.some(q=>q.parts?.length || q.lastAction>0);
+$("guided").hidden=!staged;
+const reviewing=()=>staged && $("review").checked;
+const guided=()=>staged && !reviewing();
+let activePart=-1, metaReady=false, autoBefore=true, lastGated=false;
+const offset=q=>v.currentTime*rate-q.start+.00001;
+function partIndex(q){
+ if(!q?.parts)return -1;
+ const dt=offset(q);
+ return q.parts.findLastIndex(p=>p.tick<=dt);
+}
+function spokenSoFar(q){
+ if(!guided())return q.caption;
+ if(offset(q)<0)return "";
+ if(!q.parts)return q.caption;
+ const part=partIndex(q);
+ return part<0?"":q.parts[part].text;
+}
+function complete(q){
+ if(!q || !guided())return true;
+ return offset(q)>=Math.max(q.parts?.at(-1)?.tick||0,q.lastAction||0);
+}
 function visibleUntil(){return $("auto").checked?tests.find(i=>i>=active&&!seen.has(i))??Infinity:Infinity}
+function listText(q){
+ if(!guided() || complete(q))return q.caption;
+ return offset(q)<0 ? "未播放" : spokenSoFar(q);
+}
 function paintList(){
  const target=$("search").value.toLowerCase().trim(),frag=document.createDocumentFragment(),block=visibleUntil();
  buttons=new Map();
  cues.forEach((q,i)=>{
    const hidden=i>block&&cues[block]?.chapter===q.chapter;
-   if(target?(hidden||!lookup[i].includes(target)):selected&&q.chapter!==selected)return;
+   const text=hidden?"自测后显示":listText(q);
+   if(target){
+     if(hidden)return;
+     const fields=complete(q)?lookup[i]:offset(q)<0?"":text.toLowerCase();
+     if(!fields.includes(target))return;
+   }else if(selected&&q.chapter!==selected)return;
    const b=mk("button","");
    let stamp=time(seconds(q.start))+(q.quiz?"　自测":"");
    if(q.old_start!=null&&q.old_start!==q.start)stamp+="　原 "+time(seconds(q.old_start));
-   b.append(mk("time",stamp),mk("span",hidden?"自测后显示":q.caption));
+   b.append(mk("time",stamp),mk("span",text));
    b.disabled=hidden;b.setAttribute("aria-current",String(i===active));b.onclick=()=>jump(seconds(q.start));
    buttons.set(i,b);frag.append(b);
  });
@@ -128,26 +162,34 @@ function updateText(){
  let q=cues[active],c=chapters.find(ch=>seconds(ch.start)<=v.currentTime&&v.currentTime<seconds(ch.end))||chapters.at(-1);
  const intro=!q||q.chapter!==c.id;
  $("scene").textContent=intro?c.title:q.title;
- $("current").textContent=intro?"":q.caption;
- $("refs").hidden=intro||gated>=0||(q.quiz&&$("auto").checked&&!seen.has(active));
+ const clear=guided()&&q&&v.currentTime*rate+.00001>=q.sub_end;
+ $("current").textContent=intro||clear?"":spokenSoFar(q);
+ $("refs").hidden=intro||gated>=0||!complete(q)||(q.quiz&&$("auto").checked&&!seen.has(active));
  evidenceList("facts",$("refs").hidden?[]:q.refs.map(k=>evidence.get(k)));
- $("appendix").hidden=!extra.length||gated>=0||($("auto").checked&&tests.some(i=>!seen.has(i)));
+ $("appendix").hidden=!extra.length||gated>=0||($("auto").checked&&tests.some(i=>!seen.has(i)))||(guided()&&!complete(cues.at(-1)));
 }
 function refresh(){
  const at=v.currentTime,points=at*rate;
  $("clock").textContent=time(at)+" / "+time(seconds(chapters.at(-1).end));
  $("scrub").value=at;
  let a=0,b=cues.length;
- while(a<b){const mid=(a+b)>>1;if(cues[mid].start<=points+.0001)a=mid+1;else b=mid}
+ while(a<b){const mid=(a+b)>>1;if(cues[mid].start<=points+.00001)a=mid+1;else b=mid}
  let next=a-1;
  if(next>=0&&points>=cues[next].end&&next<cues.length-1)next=-1;
- if(next!==active){
-  let old=active;active=next;updateText();
-  if(tests.includes(old)||tests.includes(active)||old>active)paintList();
-  buttons.get(old)?.setAttribute("aria-current","false");
-  const btn=buttons.get(active);if(btn){btn.setAttribute("aria-current","true");
-   if(!$("list").matches(":hover")){const br=btn.getBoundingClientRect(),lr=$("list").getBoundingClientRect();
-    if(br.top<lr.top||br.bottom>lr.bottom)$("list").scrollTop+=br.top-lr.top-50}}
+ const q=cues[next], part=partIndex(q), ready=complete(q), clear=!!q&&points+.00001>=q.sub_end;
+ if(next!==active || part!==activePart || ready!==metaReady || clear!==lastGated){
+  let old=active;active=next;activePart=part;metaReady=ready;lastGated=clear;updateText();
+  if(tests.includes(old)||tests.includes(active)||old>active||active-old>1||old<0||$("search").value.trim())paintList();
+  for(const i of new Set([old,active])){
+    const btn=buttons.get(i);
+    if(!btn)continue;
+    btn.setAttribute("aria-current",String(i===active));
+    if(!btn.disabled)btn.querySelector("span").textContent=listText(cues[i]);
+    if(i===active&&i!==old&&!$("list").matches(":hover")){
+      const br=btn.getBoundingClientRect(),lr=$("list").getBoundingClientRect();
+      if(br.top<lr.top||br.bottom>lr.bottom)$("list").scrollTop+=br.top-lr.top-50;
+    }
+  }
  }
  if($("auto").checked&&!v.paused&&!v.seeking&&gated<0){
    const hit=tests.find(i=>!seen.has(i)&&prev<cues[i].stop+3&&points>=cues[i].stop+3&&points<cues[i].end);
@@ -157,23 +199,35 @@ function refresh(){
  }
  prev=points;
 }
-function play(){if(v.ended){seen.clear();v.currentTime=0;prev=0;updateText();paintList()}reveal();v.play().catch(()=>warn("无法开始播放，请确认同目录中有 course.mp4，并使用支持 H.264 和 AAC 的浏览器。"))}
+function play(){if(v.ended){seen.clear();v.currentTime=0;prev=0;refresh();updateText();paintList()}reveal();v.play().catch(()=>warn("无法开始播放，请确认同目录中有 course.mp4，并使用支持 H.264 和 AAC 的浏览器。"))}
 function jump(t){
  reveal();const pt=Math.max(0,Math.min(t,seconds(chapters.at(-1).end)));
  for(const i of tests){if(cues[i].stop+3>=pt*rate)seen.delete(i);else seen.add(i)}
- prev=pt*rate;v.currentTime=pt;paintList();refresh();updateText();play();
+ prev=pt*rate;v.currentTime=pt;refresh();paintList();updateText();play();
 }
 function warn(msg){$("warn").textContent=msg;$("warn").hidden=false}
 function loop(){refresh();if(!v.paused)anim=requestAnimationFrame(loop)}
 v.onplay=()=>{$("play").textContent="暂停";cancelAnimationFrame(anim);loop()};
 v.onpause=()=>{$("play").textContent="播放";cancelAnimationFrame(anim);refresh()};
 v.onended=()=>{$("play").textContent="重播";prev=0;paintList();updateText()};
-v.ontimeupdate=refresh;v.onseeked=refresh;
+v.ontimeupdate=refresh;v.onseeked=()=>{refresh();if(staged){paintList();updateText()}};
 v.onloadedmetadata=()=>{$("scrub").max=v.duration;refresh()};
 v.onerror=()=>warn("未读到视频。请让 study.html 与 course.mp4 位于同一文件夹。");
 $("play").onclick=()=>v.paused?play():v.pause();
 $("reveal").onclick=play;
-$("auto").onchange=()=>{if(!$("auto").checked)reveal();paintList();updateText()};
+$("auto").onchange=()=>{
+ if($("auto").checked){$("review").checked=false;for(const i of tests){if(cues[i].stop+3>=v.currentTime*rate)seen.delete(i)}}
+ else reveal();
+ paintList();updateText()
+};
+$("review").onchange=()=>{
+ if(reviewing()){autoBefore=$("auto").checked;$("auto").checked=false;reveal()}
+ else{
+   $("auto").checked=autoBefore;
+   for(const i of tests){if(cues[i].stop+3>=v.currentTime*rate)seen.delete(i);else seen.add(i)}
+ }
+ paintList();updateText()
+};
 $("back").onclick=()=>jump(v.currentTime-10);
 $("speed").onchange=()=>v.playbackRate=parseFloat($("speed").value);
 $("full").hidden=!$("screen").requestFullscreen;

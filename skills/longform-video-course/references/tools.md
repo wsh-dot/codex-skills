@@ -2,6 +2,8 @@
 
 用已有工具链时可以只调用其中一个阶段。下面的例子采用 PowerShell，在工作目录执行。目录名和中文文件名都可更改。每次使用新的索引文件名、时间轴目录、成片目录和检验目录。缓存可跨版本共用。所有脚本均在本机运行，不负责下载模型、向外发送材料或代替原文阅读。
 
+需要在一句录音中同步公式、图形、字幕或试制部分场景时，准备逐句录音后转到 [关键词同步与样片验收](animation.md)。旧清单仍使用原命令和整句字幕。
+
 ## 1. 确定环境
 
 以技能安装目录为 `$S`。解压试用时将它指向实际的 `longform-video-course` 文件夹。Python 3.10 以上，Windows 推荐 `-B -X utf8`。先检查本机已有环境，只为所需阶段补依赖，优先使用项目隔离环境。
@@ -19,6 +21,7 @@ python -B -X utf8 "$S/scripts/course.py" --help
 | 本地普通话合成，可选 | NumPy、onnxruntime、pypinyin 和兼容的离线模型。直接用逐句录音时可跳过。 |
 | 渲染 | 带 libx264 的 PyAV、Pillow、fontTools、中文字体和能编码 AAC 的 FFmpeg。 |
 | 成片检验 | PyAV 16 或具备 `chapters()` 接口的兼容版本、NumPy 和 FFmpeg。抽帧、硬字幕检查加 Pillow，硬字幕检查还需原字体和 fontTools。 |
+| 关键词时间表、样片 | 手工填时间只需标准库。自动定位需 faster-whisper 和本地识别模型。样片还需渲染和成片检验依赖。 |
 | 听校页 | 基础版只需 Python 标准库，自动转写另需 faster-whisper 及本地模型。 |
 
 这里实测过 Python 3.12、PyMuPDF 1.26、PyAV 16、Pillow 10、NumPy 1.26、fontTools 4、ONNX Runtime 1.20、pypinyin 0.55 和 faster-whisper 1.2。这些是测试组合，可以使用其他兼容版本。
@@ -93,7 +96,8 @@ python -B -X utf8 "$S/scripts/listen.py" "检验1"
 ```
 
 - `计划1` 中的 `timeline.json` 是内部索引，`course.wav` 是全片连续母带。`course.srt` 与 `chapters.ffmeta` 来自同一时间轴。`duration.csv` 按章分开列出片头、录音、补零、其他间隔和总长，传入旧计划时还会列出净变化。不要手改生成物来修内容。
-- `成片1` 的 `course.mp4`、`course.srt`、`study.html` 放在一起即可离线学习。`render.json` 是工程核验凭据。学习页使用 MP4 中的硬字幕，支持章节选择、讲稿检索、倍速、自测暂停、原文定位和课后材料。默认无需网络，也不复制 PDF。仅在有权随附原文且符合任务范围时给 `render.py` 添加 `--include-pdf`，会核对指纹、复制 `source.pdf` 并添加页码跳转。部分外部阅读器可能忽略 `#page=`，保留可手动回查的物理页。开启自测暂停时，课后材料在自测结束后显示。关闭该选项可提前查看。
+- `成片1` 的 `course.mp4`、`course.srt`、`study.html` 放在一起即可离线学习。`render.json` 是工程核验凭据。学习页使用 MP4 中的硬字幕，支持章节选择、讲稿检索、倍速、自测暂停、原文定位和课后材料。默认无需网络，也不复制 PDF。仅在有权随附原文且符合任务范围时给 `render.py` 添加 `--include-pdf`，会核对指纹、复制 `source.pdf` 并添加页码跳转。部分外部阅读器可能忽略 `#page=`，保留可手动回查的物理页。开启自测暂停时，课后材料在自测结束后显示。分步课还会等到讲至末句，开启复习全文可预览。
+- `--step-shots` 会按每步结束前的画面取样，替代按场景取样。`hard_caption_cues` 是原句数，`hard_caption_states` 是字幕状态数，`checked_action_frames` 是实际与参考画面比对的帧数。
 - `检验1/report.json` 给出实测指标，`decoded.csv` 给出逐句音频指标。`--shots` 导出每个场景的一张实际采样图，合并成缩略图表并附位置索引。`--clips q01 q03` 只导出指定句，`--clips "*"` 会保存每句音频。两小时课程的整段 24 kHz PCM16 约 346 MB，另计原音、缓存、解码片段和图帧空间。
 - `检验1/listen.html` 与 `clips` 目录配套。逐句听辨，可导出 JSON 记录。恢复要求同一成片指纹、同一片段集合和顺序。使用离线转写时可运行 `python -B -X utf8 "$S/scripts/listen.py" "检验1" --name "转写听校.html" --model "$asrModel"`，其中 `$asrModel` 为已就绪、含 `model.bin` 的 faster-whisper 中文或多语模型目录。转写读的是从成片导出的声音，默认不向识别器提供标准答案。
 - 只有 `--timeline` 加上对应的单句 WAV、外置 SRT 才能比对原音与字幕。只有本渲染器生成的对应 `render.json`、相同字体和时间轴齐备时，才做硬字幕字形比对。报告为 0 的检查不要说做过。`.95` 波形相关系数和 `.94` 字形重合分数是该流程的排查阈值，不是语言和教学质量评分。背景音乐、母带处理、字体变化、外部版式需要专门的复核方式。

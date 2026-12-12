@@ -153,6 +153,7 @@ def number(x):
 
 
 def script(path):
+    from steps import check_stage, check_cue
     data = read(path)
     require(isinstance(data, dict) and data.get("version") == 1, "需使用 version 1 清单")
     string(data, "title", "课程")
@@ -196,11 +197,16 @@ def script(path):
             string(s, "title", s["id"])
             if "tag" in s:
                 string(s, "tag", s["id"])
+            require(s.get("pacing","auto") in ("auto","recorded"), f'{s["id"]} pacing 只接受 auto 或 recorded')
+            stage, state = s.get("stage"), {}
+            if "stage" in s:
+                check_stage(stage, s["id"])
             for q in items(s, "cues", s["id"], ids):
                 key = q["id"]
                 q.setdefault("spoken", string(q, "caption", key))
                 string(q, "spoken", key)
-                if "frames" not in q or "heading" in q:
+                state = check_cue(q, stage, state, path.parent)
+                if not stage and not any("image" in b for b in q.get("beats", [])) and ("frames" not in q or "heading" in q):
                     string(q, "heading", key)
                 for opt in ("detail", "pinyin", "wav"):
                     if opt in q:
@@ -239,6 +245,23 @@ def script(path):
     orphan = [k for k, e in evidence.items() if k not in used and e["mode"] in ("teach", "show")]
     require(not orphan, f"重点未关联任何句子 {orphan}")
     return data
+
+
+def subset(data, scenes):
+    """只为试制选择完整场景。检查原始清单后再筛，片段不继承整课时长限制。"""
+    if not scenes:
+        return data
+    wanted = set(scenes)
+    chapters, used, found = [], set(), set()
+    for ch in data["chapters"]:
+        selected = [s for s in ch["scenes"] if s["id"] in wanted]
+        if selected:
+            chapters.append(dict(ch, scenes=selected))
+            for s in selected:
+                found.add(s["id"])
+                used.update(k for q in s["cues"] for k in q["refs"])
+    require(found==wanted, f"找不到指定场景 {sorted(wanted-found)}")
+    return dict(data, chapters=chapters, evidence=[e for e in data["evidence"] if e["id"] in used])
 
 
 def lines(data):
@@ -320,7 +343,8 @@ def diff_plan(plan, base, retired):
 
 
 def srt(cues):
-    return "\n\n".join(f'{i}\n{stamp(q["start"])} --> {stamp(q["sub_end"])}\n{q["caption"]}' for i, q in enumerate(cues, 1)) + "\n"
+    from steps import subtitles
+    return "\n\n".join(f'{i}\n{stamp(q["start"])} --> {stamp(q["sub_end"])}\n{q["caption"]}' for i, q in enumerate(subtitles(cues), 1)) + "\n"
 
 
 def metadata(plan):
@@ -348,6 +372,9 @@ def ledgers(path, plan):
                       e["mode"], " | ".join(mapping.get(e["id"], [])), e.get("reason", ""), ""])
     for group in plan.get("excluded", []):
         table.append(["", ",".join(map(str, group["pages"])), "原文范围", "", "", "excluded", "", group["reason"], ""])
+    if any("actions" in q for q in plan["cues"]):
+        from steps import rows
+        tab(path / "steps.csv", rows(plan))
     tab(path / "review.csv", review)
     tab(path / "coverage.csv", table)
 
@@ -402,11 +429,21 @@ def revision_tables(root, plan, base):
 
 def build(args):
     source = args.manifest.resolve()
-    doc, root = script(source), args.out.resolve()
+    from steps import compile_steps, prepare_stage
+    scenes = getattr(args, "scenes", None)
+    timing_path = getattr(args, "timings", None)
+    require(not (scenes and args.baseline), "样片只包含指定场景，请勿与整课基线比删句")
+    doc, root = subset(script(source), scenes), args.out.resolve()
+    data = read(timing_path) if timing_path else {"version":1,"cues":{}}
+    require(data.get("version")==1 and isinstance(data.get("cues"),dict), "关键词时间表格式错误")
     vm = args.voices.resolve() if args.voices else source
     catalog = read(vm)["voices"] if args.voices else {}
     plan = dict(version=1, title=doc["title"], fps=FPS, rate=RATE, evidence=doc["evidence"], chapters=[], cues=[],
                 manifest=relative(source, root), manifest_sha256=sha(source))
+    if scenes:
+        plan["sample_scenes"] = list(dict.fromkeys(scenes))
+    if timing_path:
+        plan.update(timings=relative(timing_path.resolve(), root), timings_sha256=sha(timing_path))
     if doc.get("source"):
         plan["source_sha256"] = doc["source"]["sha256"]
         plan["excluded"] = doc["source"].get("excluded", [])
@@ -427,6 +464,9 @@ def build(args):
                 rest(ch.get("intro", 48))
                 row["body"] = pos
                 for j, scene in enumerate(ch["scenes"]):
+                    state = {}
+                    stage = prepare_stage(scene)
+                    recorded = scene.get("pacing")=="recorded"
                     for i, q in enumerate(scene["cues"]):
                         wav, rec = voice_file(q, source.parent, catalog, vm.parent)
                         pcm = sound(wav)
@@ -436,18 +476,21 @@ def build(args):
                         line = dict(q, chapter=ch["id"], scene=scene["id"], title=scene["title"], tag=scene.get("tag", ""),
                                     wav=relative(wav, root), sha256=fingerprint, samples=n, start=pos, risk=risk(q),
                                     input=speech_input(q), reading=rec["reading"] if rec else q.get("pinyin", ""))
-                        rest(3 if i else 6)
+                        if not recorded:
+                            rest(3 if i else 6)
                         line["speech"] = pos
                         length = (n + STEP - 1) // STEP
                         dest.writeframesraw(pcm + bytes((STEP*length - n)*2))
                         pos += length
                         line["stop"] = pos
-                        rest(6 if q["caption"].endswith(("？", "?")) else 5)
+                        if not recorded:
+                            rest(6 if q["caption"].endswith(("？", "?")) else 5)
                         line["sub_end"] = pos
                         rest(q.get("pause", 0))
-                        if i + 1 == len(scene["cues"]):
+                        if not recorded and i + 1 == len(scene["cues"]):
                             rest(28 if j + 1 == len(ch["scenes"]) else 14)
                         line["end"] = pos
+                        state = compile_steps(q, line, stage, state, data["cues"])
                         for frame in line.get("frames", []):
                             require(frame["tick"] < line["sub_end"] - line["start"], f'{q["id"]} 图帧超出字幕显示时段')
                             image = (source.parent / frame["image"]).resolve()
@@ -456,12 +499,14 @@ def build(args):
                         elements = [row["title"], line["title"], line["tag"], line.get("heading"), line.get("detail"), art, line["refs"]]
                         if "bars" in line:
                             elements.append(line["bars"])
+                        if "actions" in line or "stage" in line:
+                            elements.extend(line.get(k) for k in ("stage","initial","actions","parts"))
                         line["visual"] = digest(elements)
                         plan["cues"].append(line)
                 row["end"] = pos
             require(dest.getnframes() == pos * STEP, "样本总数与时间轴不符")
         plan.update(ticks=pos, master_sha256=sha(master))
-        if "minutes" in doc:
+        if "minutes" in doc and not scenes:
             lo, hi = doc["minutes"]
             require(lo*60*FPS <= pos <= hi*60*FPS, f"实长 {stamp(pos)} 不在 {lo} 至 {hi} 分钟内，请复核讲解密度、漏句和停顿")
         base = read(args.baseline) if args.baseline else None
@@ -489,6 +534,8 @@ def main():
     make.add_argument("out", type=Path)
     make.add_argument("--voices", type=Path, help="narrate.py 生成的索引")
     make.add_argument("--baseline", type=Path, help="旧版 timeline.json")
+    make.add_argument("--timings", type=Path, help="align.py 产生并经回听校正的关键词表")
+    make.add_argument("--scenes", nargs="+", help="只排指定场景 ID，用于独立样片")
     args = cli.parse_args()
     if args.action == "inventory":
         inventory(args)

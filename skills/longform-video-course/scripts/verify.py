@@ -8,6 +8,8 @@ import re
 import subprocess
 import wave
 
+import board
+from steps import subtitles
 from course import FPS, RATE, STEP, output, read, require, run, sha, sound, tab, write
 from render import FOOT, H, W, Design, find_ffmpeg, find_font
 
@@ -51,6 +53,20 @@ def timeline(path):
         require(k not in keys and max(end, ch["start"]) <= q["start"] <= q["speech"] < q["stop"] <= q["sub_end"] <= q["end"] <= ch["end"],
                 f"{k} 时间、章节归属或唯一编号错误")
         require(q["samples"] > 0 and q["stop"]-q["speech"] == (q["samples"]+STEP-1)//STEP, f"{k} 采样数与口播时长不符")
+        previous = -1
+        for action in q.get("actions",[]):
+            tick = action["tick"]
+            ms = action["ms"]
+            require(type(tick) is int and previous<tick<q["sub_end"]-q["start"], f"{k} 动作时序不正确")
+            if previous<0:
+                require(tick==0 and ms is None, f"{k} 缺起始状态")
+            else:
+                require(type(ms) is int and 0<=ms*RATE<q["samples"]*1000 and
+                        tick==q["speech"]-q["start"]+(ms*FPS+999)//1000, f"{k} 动作与声音偏移不符")
+            previous=tick
+        if q.get("parts"):
+            require({p["tick"] for p in q["parts"]} <= {a["tick"] for a in q.get("actions",[])},
+                    f"{k} 字幕缺少对应时间点")
         keys.add(k)
         end = q["end"]
     return plan
@@ -82,9 +98,10 @@ def probe(movie, plan, subs, report, errors):
         for c, mark in zip(plan["chapters"], marks):
             if any(abs(float(mark[k]*mark["time_base"])-c[k]/FPS) > .0015 for k in ("start","end")) or mark["metadata"].get("title") != c["title"]:
                 errors.append(f'{c["id"]} 章标文字或起止点错误')
-        if len(subs) != len(plan["cues"]):
-            errors.append("字幕数量与原句不符")
-        for (a, b, text), q in zip(subs, plan["cues"]):
+        spans = list(subtitles(plan["cues"]))
+        if len(subs) != len(spans):
+            errors.append("字幕数量与时间轴的显示段不符")
+        for (a, b, text), q in zip(subs, spans):
             if a != round(q["start"]*1000/FPS) or b != round(q["sub_end"]*1000/FPS) or text != q["caption"]:
                 errors.append(f'{q["id"]} 字幕正文或起止点不符')
 
@@ -175,16 +192,36 @@ def listen(args, plan, subs, report, errors, out):
 def video(args, plan, subs, report, errors, out, design):
     import av
     import numpy as np
-    cues = plan["cues"] if plan else []
+    lines = plan["cues"] if plan else []
+    cues = list(subtitles(lines))
     starts = [q["start"] for q in cues]
+    expected, comparisons, worst = {}, 0, 0.
+    step_total = 0
+    by_ch = {ch["id"]:ch for ch in plan["chapters"]} if plan else {}
     key_targets = {c["start"] for c in plan["chapters"]} if plan else set()
     anchors = []
     last = None
-    for q in cues:
-        if last != q["scene"]:
-            anchors.append(((q["speech"]+q["stop"])/(2*FPS), q["id"]))
+    for q in lines:
+        changes = q.get("actions",[])
+        if last!=q["scene"]:
             key_targets.add(q["start"])
+        if args.step_shots and changes:
+            for i, change in enumerate(changes):
+                edge = q["start"]+changes[i+1]["tick"] if i+1<len(changes) else q["sub_end"]
+                anchors.append(((edge-1)/FPS, q["id"]+" / "+str(i+1)))
+        elif last != q["scene"] or args.step_shots:
+            anchors.append(((q["speech"]+q["stop"])/(2*FPS), q["id"]))
         last = q["scene"]
+        step_total += len(changes)
+        if design and (changes or q.get("stage")):
+            if not q.get("frames") or all((args.timeline.parent / a["image"]).is_file() for a in q["frames"]):
+                for a in q.get("frames",[]):
+                    require(sha(args.timeline.parent/a["image"])==a["sha256"],f'{q["id"]} 图帧版本已变')
+                check = {0} | board.ticks(q) | {a["tick"] for a in q.get("frames",[])}
+                for dt in check:
+                    expected[q["start"]+dt]=q
+            else:
+                errors.append(f'{q["id"]} 缺少分步图帧原文件，无法核对画面')
     if not cues:
         anchors = [((a+b)/2000, str(i)) for i,(a,b,_) in enumerate(subs,1)]
     if not anchors:
@@ -228,10 +265,22 @@ def video(args, plan, subs, report, errors, out, design):
             if design:
                 require((fr.width,fr.height)==(W,H), "硬字幕版式不匹配")
                 tick = round(t*FPS)
+                if abs(t*FPS-tick)>.02:
+                    errors.append(f"第 {frame_count} 帧偏离 24 格时间轴")
+                q = expected.pop(tick,None)
+                if q is not None:
+                    ref = design.board(args.timeline.parent,by_ch[q["chapter"]],q,tick-q["start"])
+                    y = fr.to_ndarray(format="yuv420p")[:FOOT,:W].astype("float32")
+                    delta = np.abs((y-16)*(255/219) - np.asarray(ref.convert("L"))[:FOOT])
+                    mae = float(delta.mean())
+                    worst=max(worst,mae)
+                    if mae>3.5 or np.count_nonzero(delta>65)>100:
+                        errors.append(f'{q["id"]} 动作画面与脚本不符，第 {tick} 格，平均误差 {mae:.3f}')
+                    comparisons+=1
                 i = bisect_right(starts, tick)-1
                 if i >= 0 and tick < cues[i]["sub_end"]:
                     if i != prior:
-                        mask = np.asarray(design.caption(cues[i]["caption"]).convert("L")) > 128
+                        mask = np.asarray(design.caption(cues[i]["caption"],cues[i]["layout"]).convert("L")) > 128
                         prior = i
                     y = fr.to_ndarray(format="yuv420p")[FOOT:H,:W]
                     actual = y > 131
@@ -253,6 +302,8 @@ def video(args, plan, subs, report, errors, out, design):
             frame_count += 1
         require(frame_count and (not st.frames or st.frames==frame_count), "解码帧数与容器不符")
         sample(prev,report["video_seconds"]+.0001)
+    if expected:
+        errors.append(f"缺少动作画面 {sorted(expected)[:20]}")
     if key_targets-keyframes:
         errors.append(f"章节或场景缺少关键帧 {sorted(key_targets-keyframes)[:20]}")
     if design:
@@ -265,7 +316,9 @@ def video(args, plan, subs, report, errors, out, design):
         require(shots == len(anchors), "抽帧数量不足")
         tab(out / "sheets.csv", rows)
     report.update(decoded_video_frames=frame_count, key_targets=len(key_targets), sampled_scenes=shots,
-                  hard_caption_cues=len(seen), hard_caption_frames=tested, caption_starts=len(exact_starts),
+                  hard_caption_cues=len({cues[i]["id"] for i in seen}), hard_caption_states=len(seen),
+                  action_count=step_total, checked_action_frames=comparisons, maximum_board_mae=round(worst,4) if comparisons else None,
+                  hard_caption_frames=tested, caption_starts=len(exact_starts),
                   caption_clear_events=len(exact_clear), minimum_caption_dice=smallest if tested else None)
 
 
@@ -279,7 +332,10 @@ def main():
     cli.add_argument("--font", type=Path, help="校对本工具生成的硬字幕时传入渲染所用字体")
     cli.add_argument("--shots", action="store_true", help="每个镜头生成一个缩略图。无计划时按字幕或每分钟取样")
     cli.add_argument("--clips", nargs="+", help="从成片导出指定句 ID，或 * 表示全部。无计划时用字幕序号")
+    cli.add_argument("--step-shots", action="store_true",help="在每次关键动作完成时取样，含普通句")
     args = cli.parse_args()
+    if args.step_shots:
+        args.shots = True
     plan = timeline(args.timeline) if args.timeline else None
     path = args.srt or args.movie.with_suffix(".srt")
     subs = parse_srt(path) if args.srt or plan or path.is_file() else []
@@ -303,6 +359,8 @@ def main():
         report["status"] = "失败" if errors else ("有技术提示" if report["audio_warnings"] else "技术检查通过")
         write(out / "report.json", report)
     print(f'{report["status"]} · {report["decoded_video_frames"]} 帧 · {report["compared_wavs"]} 句波形比对 · {report["hard_caption_cues"]} 句硬字幕比对。')
+    if report["action_count"]:
+        print(f'共 {report["action_count"]} 个分步标记，比对 {report["checked_action_frames"]} 帧动作画面、{report["hard_caption_states"]} 个硬字幕状态。')
     print(report["limitations"])
     if errors:
         raise SystemExit(f"发现 {len(errors)} 个问题，请查看 {args.out / 'report.json'}")

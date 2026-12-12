@@ -7,7 +7,7 @@ import tempfile
 import wave
 from pathlib import Path
 
-from course import RATE, digest, lines, read, relative, require, run, script, sha, sound, speech_input, write
+from course import RATE, digest, lines, read, relative, require, run, script, sha, sound, speech_input, write, subset
 
 PUNCT = {"，": ",", "、": ",", "。": ".", "？": "?", "！": "!", "：": ",", "；": ",",
          ",": ",", ".": ".", "?": "?", "!": "!"}
@@ -100,9 +100,10 @@ def main():
     cli.add_argument("--speaker", type=int, default=20)
     cli.add_argument("--speed", type=float, default=1.04)
     cli.add_argument("--preview", action="store_true", help="仅输出读音预览，不合成。预览不可供 plan 使用")
+    cli.add_argument("--scenes", nargs="+", help="只为指定的样片场景 ID 配音")
     args = cli.parse_args()
     require(not args.index.exists(), f"索引已存在 {args.index}")
-    doc = script(args.manifest.resolve())
+    doc = subset(script(args.manifest.resolve()), args.scenes)
     require(.5 <= args.speed <= 2, "请检查语速")
     imports = read(args.terms) if args.terms else {}
     require(isinstance(imports, dict) and all(re.fullmatch(r"[\u3400-\u9fff]+", k) and isinstance(v, str) for k, v in imports.items()), "词典应为中文词组到拼音串的映射")

@@ -60,9 +60,11 @@ https://github.com/wsh-dot/codex-skills/tree/main/skills/ecpt5-to-excel
 
 - 按物理页定位图表和公式，记录原文重点对应的镜头、句子和时间码
 - 分开维护字幕、口播和读音，支持现有 WAV 录音与可选的本地语音模型
+- 让图示和字幕随关键词出现，保持公式、流程、网格和条形图的位置连续
+- 先做完整难段样片，按静音看图、带声同步、窄屏阅读三项留下验收记录
 - 自动生成 MP4、SRT、离线学习页、听校页和版本差异表
 
-[下载独立 ZIP](https://raw.githubusercontent.com/wsh-dot/codex-skills/main/downloads/longform-video-course.zip) · [安装与使用](docs/longform-video-course.md) · [技能目录](skills/longform-video-course) · [踩坑与修复](skills/longform-video-course/references/casebook.md)
+[下载独立 ZIP](https://raw.githubusercontent.com/wsh-dot/codex-skills/main/downloads/longform-video-course.zip) · [安装与动图演示](docs/longform-video-course.md) · [分步样课与命令](skills/longform-video-course/references/animation.md) · [技能目录](skills/longform-video-course) · [踩坑与修复](skills/longform-video-course/references/casebook.md)
 
 ## 最推荐的安装方式
 
