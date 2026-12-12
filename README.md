@@ -53,6 +53,17 @@ https://github.com/wsh-dot/codex-skills/tree/main/skills/ecpt5-to-excel
 
 [安装与使用说明](docs/ecpt5-to-excel.md) · [评审与验证摘要](docs/reviews/ecpt5-to-excel.md)
 
+### longform-video-course
+
+把技术报告、论文或教材做成有中文口播、图解、章节和自测的长视频精读课。
+也能接手已完成的课程，检查错读、漏讲和时长变化，保留旧版并按句修订。
+
+- 按物理页定位图表和公式，记录原文重点对应的镜头、句子和时间码
+- 分开维护字幕、口播和读音，支持现有 WAV 录音与可选的本地语音模型
+- 自动生成 MP4、SRT、离线学习页、听校页和版本差异表
+
+[下载独立 ZIP](https://raw.githubusercontent.com/wsh-dot/codex-skills/main/downloads/longform-video-course.zip) · [安装与使用](docs/longform-video-course.md) · [技能目录](skills/longform-video-course) · [踩坑与修复](skills/longform-video-course/references/casebook.md)
+
 ## 最推荐的安装方式
 
 如果你的 AI 编程软件支持从 GitHub 安装 Skill，请优先使用对应的
@@ -90,6 +101,12 @@ skills/
   building-c-concept-html-guides/
     SKILL.md
     agents/
+  longform-video-course/
+    SKILL.md
+    agents/
+    assets/
+    references/
+    scripts/
 ```
 
 ## 手动安装

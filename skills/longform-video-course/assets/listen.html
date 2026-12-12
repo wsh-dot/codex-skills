@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>逐句听校</title>
+<style>
+*{box-sizing:border-box}
+body{font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;background:#f5f4eb;color:#173536;margin:0 auto;max-width:1200px;padding:clamp(12px,3vw,40px)}
+header,nav,.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h1{margin:0 auto 0 0;font-size:26px}h2{margin:0;font-size:21px}
+main{display:grid;grid-template-columns:2.2fr 1fr;gap:30px;margin-top:24px}
+article,aside{min-width:0}
+aside{border-left:1px solid #bbc9bf;padding-left:24px}
+input,button,select,textarea,label.import{font:inherit;color:inherit;padding:8px 12px;border:1px solid #a3b6ad;border-radius:5px;background:#fffefa;max-width:100%}
+button,select,label.import{cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+#play,#save,button[aria-current=true]{background:#006658;border-color:#006658;color:#fff}
+audio,input[type=search],textarea,#mode{width:100%;margin:6px 0}
+#name{color:#006658;font-weight:650}
+#list{height:62vh;overflow:auto;margin-top:8px}
+#list button{display:block;width:100%;margin:3px 0;text-align:left;font-variant-numeric:tabular-nums}
+section{border-block:1px solid #c6d1c8;margin:18px 0;padding:17px 0}
+p{margin:3px 0 13px;overflow-wrap:anywhere}
+dt,small{color:#506867;font-size:14px}
+dd{margin:0 0 13px;overflow-wrap:anywhere}
+#caption{font-size:22px}
+#risk{color:#944612}
+#feedback{color:#006658}
+@media(max-width:780px){main{grid-template-columns:100%}aside{border:0;padding:0}#list{height:36vh}}
+</style>
+<header><h1>逐句听校</h1><span id="progress"></span>
+<label class="import">导入记录<input id="load" type="file" accept=".json" hidden></label><button id="save">导出记录</button></header>
+<small>先听再看字幕。转写只供比对。记录保留在当前页面，关闭前请导出。</small>
+<main><article>
+<h2 id="name"></h2><audio id="sound" controls preload="metadata"></audio>
+<nav><button id="play">重听</button><button id="slow">0.8 倍</button><button id="show">查看原句</button><label><input id="hide" type="checkbox" checked>先盲听</label></nav>
+<section id="context" hidden>
+<small>成片字幕</small><p id="caption"></p><dl>
+<dt>录音稿</dt><dd id="spoken"></dd><dt>拼音参考</dt><dd id="reading"></dd>
+<dt>自动转写</dt><dd id="asr"></dd><dt>要留意的地方</dt><dd id="risk"></dd></dl>
+</section>
+<p id="hint">听完后复述数字、单位、否定词和术语，再展开原句核对。</p>
+<label>本句结论　<select id="choice"><option>待听</option><option>已听清楚</option><option>确认错读</option><option>听感含混</option><option>转写误报</option><option>需查原文</option></select></label>
+<textarea id="note" rows="3" placeholder="听到的内容、应改读法或需要回查的原文" aria-label="听校记录"></textarea>
+<nav><button id="prev">上一句</button><button id="next">下一句</button><button id="pending">下一条待听</button></nav>
+<p id="feedback" role="status"></p>
+</article>
+<aside><input type="search" id="find" placeholder="检索句 ID、原句、口播或转写" aria-label="检索句子">
+<select id="mode" aria-label="筛选"><option>全部句子</option><option>只看待听</option><option>只看风险提示</option><option>只看新增与重录</option><option>只看有疑问的句子</option></select>
+<div id="list"></div></aside>
+</main>
+<script type="application/json" id="payload">__CLIPS__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),d=JSON.parse($("payload").textContent),clips=d.clips,
+s=$("sound"),options=Array.from($("choice").options,o=>o.value);
+let idx=0,results=clips.map(c=>({id:c.id,sha256:c.sha256,start:c.start,result:options[0],note:""}));
+function fmt(t){t=Math.floor(t);return [Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(x=>String(x).padStart(2,"0")).join(":")}
+function list(){
+ const root=document.createDocumentFragment(),term=$("find").value.toLowerCase().trim(),m=$("mode").selectedIndex;
+ clips.forEach((c,i)=>{
+  const status=options.indexOf(results[i].result);
+  if((m===1&&status!==0)||(m===2&&!c.risk)||(m===3&&!/新增|录音/.test(c.change))||(m===4&&![2,3,5].includes(status)))return;
+  if(term&&![c.id,c.caption,c.spoken,c.asr||"",c.reading,fmt(c.start)].join(" ").toLowerCase().includes(term))return;
+  const b=document.createElement("button");b.textContent=fmt(c.start)+"　"+c.id+"　"+results[i].result;
+  b.setAttribute("aria-current",String(i===idx));b.onclick=()=>go(i);root.append(b);
+ });
+ $("list").replaceChildren(root);
+ $("progress").textContent="已标记 "+results.filter(x=>x.result!==options[0]).length+" / "+clips.length;
+}
+function show(visible){$("context").hidden=!visible;$("hint").hidden=visible;$("show").textContent=visible?"隐藏原句":"查看原句"}
+function go(i){
+ s.pause();idx=i;const c=clips[idx];s.src="clips/"+c.file;
+ $("name").textContent=fmt(c.start)+"　"+c.id+"　"+(idx+1)+" / "+clips.length;
+ for(const k of ["caption","spoken","reading"])$(k).textContent=c[k]||"未提供";
+ $("risk").textContent=[c.change,c.risk].filter(Boolean).join(" · ")||"无自动提示";
+ $("asr").textContent=c.asr===undefined?"未执行自动转写":c.asr||"无识别结果";
+ $("choice").value=results[idx].result;$("note").value=results[idx].note;$("feedback").textContent="";
+ $("prev").disabled=idx===0;$("next").disabled=idx+1===clips.length;
+ show(!$("hide").checked);list();
+}
+function play(v){s.playbackRate=v;s.currentTime=0;s.play().catch(()=>$("feedback").textContent="播放失败，请核对 clips 目录。")}
+$("play").onclick=()=>play(1);$("slow").onclick=()=>play(.8);
+$("show").onclick=()=>show($("context").hidden);$("hide").onchange=()=>show(!$("hide").checked);
+$("choice").onchange=()=>{results[idx].result=$("choice").value;list()};
+$("note").oninput=()=>results[idx].note=$("note").value;
+$("find").oninput=list;$("mode").onchange=list;
+$("prev").onclick=()=>go(idx-1);$("next").onclick=()=>go(idx+1);
+$("pending").onclick=()=>{for(let j=1;j<=clips.length;j++){const i=(idx+j)%clips.length;if(results[i].result===options[0]){go(i);return}}$("feedback").textContent="已为所有句子做标记。"};
+$("save").onclick=()=>{
+ const url=URL.createObjectURL(new Blob([JSON.stringify({movie_sha256:d.movie_sha256,results},null,2)],{type:"application/json"}));
+ const a=document.createElement("a");a.href=url;a.download="听校记录-"+d.movie_sha256.slice(0,10)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+};
+$("load").onchange=async e=>{
+ try{const x=JSON.parse(await e.target.files[0].text());
+ if(x.movie_sha256!==d.movie_sha256||!Array.isArray(x.results)||x.results.length!==clips.length||
+ !x.results.every((r,i)=>r.id===clips[i].id&&r.sha256===clips[i].sha256&&options.includes(r.result)&&typeof r.note==="string"))throw Error();
+ if(results.some(r=>r.note||r.result!==options[0])&&!confirm("导入会替换当前记录，继续吗？"))return;
+ results=x.results;go(idx);$("feedback").textContent="已恢复同版听校记录。"}
+ catch{$("feedback").textContent="文件错误，或成片和片段版本不一致。"}finally{e.target.value=""}
+};
+go(0);
+</script>
+</html>
