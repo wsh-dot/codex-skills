@@ -9,9 +9,10 @@ import subprocess
 import wave
 
 import board
+from mobile import Grid, inspect_movie
 from steps import subtitles
 from course import FPS, RATE, STEP, output, read, require, run, sha, sound, tab, write
-from render import FOOT, H, W, Design, find_ffmpeg, find_font
+from render import FOOT, H, W, Design, chapter_frames, find_ffmpeg, find_font
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
@@ -46,17 +47,27 @@ def timeline(path):
         end = c["end"]
         chapters[c["id"]] = c
     require(end == plan["ticks"], "章尾与时间轴总长不符")
-    end = 0
+    end = audio_end = 0
     for q in plan["cues"]:
         k = q["id"]
         ch = chapters[q["chapter"]]
-        require(k not in keys and max(end, ch["start"]) <= q["start"] <= q["speech"] < q["stop"] <= q["sub_end"] <= q["end"] <= ch["end"],
+        require(k not in keys and max(end, ch["start"]) <= q["start"] < q["stop"]
+                and max(audio_end,ch["start"]) <= q["speech"] < q["stop"] <= q["sub_end"] <= q["end"] <= ch["end"],
                 f"{k} 时间、章节归属或唯一编号错误")
+        if "onset_ms" in q or q["speech"] < q["start"]:
+            # 导入的旧工程可以把画面放在 WAV 的前导静音内，需要显式说明实听词首。
+            onset = q.get("onset_ms")
+            require(type(onset) is int and 0 <= onset and (q["start"]-q["speech"])*1000 <= onset*FPS
+                    and onset*RATE < q["samples"]*1000, f"{k} 字幕晚于录音起点，需提供并核对首词 onset_ms")
+        audio_end = q["stop"]
         require(q["samples"] > 0 and q["stop"]-q["speech"] == (q["samples"]+STEP-1)//STEP, f"{k} 采样数与口播时长不符")
         previous = -1
         for action in q.get("actions",[]):
             tick = action["tick"]
             ms = action["ms"]
+            if "onset_ms" in action:
+                onset = action["onset_ms"]
+                require(type(onset) is int and 0<=onset*RATE<q["samples"]*1000, f"{k} 发声标记越界")
             require(type(tick) is int and previous<tick<q["sub_end"]-q["start"], f"{k} 动作时序不正确")
             if previous<0:
                 require(tick==0 and ms is None, f"{k} 缺起始状态")
@@ -106,11 +117,84 @@ def probe(movie, plan, subs, report, errors):
                 errors.append(f'{q["id"]} 字幕正文或起止点不符')
 
 
+def lag_samples(actual, original):
+    """估算实际声音相对母带的延迟，正值表示偏晚。长录音截取能量最高的一段。"""
+    import numpy as np
+    n = len(original)
+    size = min(n, RATE*8)
+    if size < n:
+        blocks = original[:n//RATE*RATE].reshape(-1,RATE)
+        peak = int(np.argmax(np.mean(blocks*blocks,axis=1)))*RATE
+        start = max(0,min(n-size,peak-size//2))
+        actual, original = actual[start:start+size], original[start:start+size]
+    if not np.any(original) or not np.any(actual):
+        return None
+    length = 1 << (2*size-1).bit_length()
+    spectrum = np.fft.rfft(actual,length)*np.fft.rfft(original,length).conj()
+    values = np.fft.irfft(spectrum,length)
+    limit = min(size//2, RATE*6//10)
+    if not limit:
+        return None
+    search = np.r_[values[-limit:],values[:limit+1]]
+    index = int(np.argmax(search))
+    peak = search[index]
+    # 排除同一峰附近的点。若别处有几乎等高的峰，重复音无法提供可靠偏移。
+    radius = RATE//200
+    search[max(0,index-radius):index+radius+1] = -np.inf
+    if peak <= 0 or np.max(search) >= .995*peak or index in (0,len(search)-1):
+        return None
+    return index-limit
+
+
+def onsets(samples):
+    """5 毫秒短窗的静到动变化，仅作回听定位，不识别词义。"""
+    import numpy as np
+    width = RATE//200
+    windows = samples[:len(samples)//width*width].reshape(-1,width)
+    active = np.mean(windows*windows, axis=1) > (145/32768)**2
+    return (np.flatnonzero(active & np.r_[True,~active[:-1]])*5).tolist() if len(active) else []
+
+
+def sync_points(q, actual, original, lag):
+    # 保存真实的首个发声点和后续转折。连续说话缺少静音时，不硬指定某个字。
+    left, right = onsets(original), onsets(actual)
+    actions = {a["tick"]:a for a in q.get("actions",[])}
+    def nearest(series, target):
+        if not series or target is None:
+            return None
+        found = min(series, key=lambda x: abs(x-target))
+        return found if abs(found-target)<=100 else None
+    for part in subtitles([q]):
+        tick = part["start"]
+        at = tick-q["start"]
+        mark = actions.get(at,{})
+        target = q.get("onset_ms") if not at else mark.get("onset_ms",mark.get("ms"))
+        ref = left[0] if not at and left else nearest(left,target)
+        decoded = nearest(right, ref)
+        lead = None if decoded is None else round(decoded+(q["speech"]-tick)*1000/FPS,3)
+        notes = []
+        if lead is None:
+            notes.append("未识别到相邻静音边界，回听连读")
+        elif lead>125 or lead < -85:
+            notes.append("检查提前显示或滞后")
+        if target is not None and (ref is None or abs(target-ref)>50):
+            notes.append("复核标记与发声位置")
+        if lag is None:
+            notes.append("波形偏移无法可靠估计")
+        elif abs(lag)>1:
+            notes.append("复核整句声音位置")
+        yield [q["id"], tick, round(tick/FPS,6), mark.get("on",""), target, ref, decoded, lead,
+               lag, "、".join(notes), part["caption"]]
+
+
 def listen(args, plan, subs, report, errors, out):
     import numpy as np
     wanted = set(args.clips or [])
     rows = [["句 ID", "口播起点秒", "解码相关系数", "RMS", "绝对峰值", "技术提示", "字幕"]]
     corr_min, tested = None, 0
+    sync_rows, lags = [], []
+    if args.sync:
+        require(plan, "--sync 需要 --timeline 与对应的逐句 WAV")
     all_clips = "*" in wanted
     issued, exported = set(), []
     if wanted:
@@ -155,6 +239,11 @@ def listen(args, plan, subs, report, errors, out):
                         errors.append(f"{k} 与参考录音相关系数 {corr:.5f}，请查错音轨、偏移或二次处理")
                         flags.append("语音不匹配")
                     corr_min = corr if corr_min is None else min(corr_min,corr)
+                    if args.sync:
+                        lag = lag_samples(x, y)
+                        if lag is not None:
+                            lags.append(abs(lag))
+                        sync_rows.extend(sync_points(q,x,y,lag))
                 if rms < .005:
                     flags.append("接近静音")
                 if peak >= .999:
@@ -186,8 +275,31 @@ def listen(args, plan, subs, report, errors, out):
     if exported:
         write(out / "clips" / "index.json", {"movie_sha256":report["movie_sha256"], "clips":exported})
     tab(out / "decoded.csv", rows)
+    if args.sync:
+        header = ["句 ID","显示格","整片显示秒","关键词","录音内标记毫秒","原音候选毫秒","解码候选毫秒",
+                  "字幕领先毫秒","声音延后采样","回听提示","字幕"]
+        tab(out/"sync.csv",[header,*sync_rows])
+        leads = [row[7] for row in sync_rows if row[7] is not None]
+        report["sync"] = dict(parts=len(sync_rows), estimated_lags=len(lags), max_abs_lag_samples=max(lags,default=None),
+                              measured_parts=len(leads), min_lead_ms=min(leads,default=None),
+                              max_lead_ms=max(leads,default=None), review_parts=sum(bool(r[9]) for r in sync_rows))
     report.update(audio_samples=pos, peak=global_peak, decoded_windows=tested, compared_wavs=tested if plan else 0,
                   minimum_correlation=corr_min, audio_warnings=warnings, exported_clips=len(issued))
+
+def board_images(plan, root, design):
+    """只在计划发生变化时重绘，停留中的每一帧也必须对应当前图示。"""
+    import numpy as np
+    by_ch = {c["id"]: [] for c in plan["chapters"]}
+    for line in plan["cues"]:
+        for a in line.get("frames", []):
+            require(sha(root / a["image"]) == a["sha256"], f'{line["id"]} 图帧版本已变')
+        by_ch[line["chapter"]].append(line)
+    # 参考图从全范围灰度映射至编码器的有限范围亮度。
+    lut = np.rint(np.arange(256)*219/255+16).astype("uint8")
+    for i,ch in enumerate(plan["chapters"], 1):
+        for k,im,_ in chapter_frames(design, plan, ch, i, by_ch[ch["id"]], root):
+            yield ch["start"]+k, lut[np.asarray(im.convert("L"))[:FOOT]]
+
 
 def video(args, plan, subs, report, errors, out, design):
     import av
@@ -197,7 +309,11 @@ def video(args, plan, subs, report, errors, out, design):
     starts = [q["start"] for q in cues]
     expected, comparisons, worst = {}, 0, 0.
     step_total = 0
-    by_ch = {ch["id"]:ch for ch in plan["chapters"]} if plan else {}
+    board_frames = bad_boards = bad_captions = 0
+    if design:
+        images = board_images(plan, args.timeline.parent, design)
+        current, upcoming = None, next(images, None)
+        delta = np.empty((FOOT,W), dtype="int16")
     key_targets = {c["start"] for c in plan["chapters"]} if plan else set()
     anchors = []
     last = None
@@ -214,14 +330,9 @@ def video(args, plan, subs, report, errors, out, design):
         last = q["scene"]
         step_total += len(changes)
         if design and (changes or q.get("stage")):
-            if not q.get("frames") or all((args.timeline.parent / a["image"]).is_file() for a in q["frames"]):
-                for a in q.get("frames",[]):
-                    require(sha(args.timeline.parent/a["image"])==a["sha256"],f'{q["id"]} 图帧版本已变')
-                check = {0} | board.ticks(q) | {a["tick"] for a in q.get("frames",[])}
-                for dt in check:
-                    expected[q["start"]+dt]=q
-            else:
-                errors.append(f'{q["id"]} 缺少分步图帧原文件，无法核对画面')
+            check = {0} | board.ticks(q) | {a["tick"] for a in q.get("frames",[])}
+            for dt in check:
+                expected[q["start"]+dt]=q
     if not cues:
         anchors = [((a+b)/2000, str(i)) for i,(a,b,_) in enumerate(subs,1)]
     if not anchors:
@@ -254,8 +365,11 @@ def video(args, plan, subs, report, errors, out, design):
     with av.open(str(args.movie)) as f:
         st = f.streams.video[0]
         st.codec_context.thread_count = 2
+        grid = Grid(st.time_base)
         for fr in f.decode(st):
             require(fr.pts is not None and not fr.is_corrupt, f"损坏或无时间戳的视频帧 {frame_count}")
+            require(fr.time_base == st.time_base, "解码时间基变化")
+            grid.add(fr.pts, fr.key_frame)
             t = float(fr.pts*fr.time_base)
             require(t > prev_time and [fr.width,fr.height] == report["resolution"], f"视频帧顺序或尺寸错误 {frame_count}")
             if prev is not None:
@@ -265,43 +379,55 @@ def video(args, plan, subs, report, errors, out, design):
             if design:
                 require((fr.width,fr.height)==(W,H), "硬字幕版式不匹配")
                 tick = round(t*FPS)
-                if abs(t*FPS-tick)>.02:
-                    errors.append(f"第 {frame_count} 帧偏离 24 格时间轴")
-                q = expected.pop(tick,None)
-                if q is not None:
-                    ref = design.board(args.timeline.parent,by_ch[q["chapter"]],q,tick-q["start"])
-                    y = fr.to_ndarray(format="yuv420p")[:FOOT,:W].astype("float32")
-                    delta = np.abs((y-16)*(255/219) - np.asarray(ref.convert("L"))[:FOOT])
-                    mae = float(delta.mean())
-                    worst=max(worst,mae)
-                    if mae>3.5 or np.count_nonzero(delta>65)>100:
-                        errors.append(f'{q["id"]} 动作画面与脚本不符，第 {tick} 格，平均误差 {mae:.3f}')
-                    comparisons+=1
+                if expected.pop(tick, None) is not None:
+                    comparisons += 1
+                while upcoming is not None and upcoming[0] <= tick:
+                    current = upcoming[1]
+                    upcoming = next(images, None)
+                require(current is not None, "章首没有参照画面")
+                if fr.format.name == "yuv420p" and fr.planes[0].line_size >= W:
+                    yplane = np.ndarray((H,W), dtype="uint8", buffer=fr.planes[0], strides=(fr.planes[0].line_size,1))
+                else:
+                    yplane = fr.to_ndarray(format="yuv420p")[:H,:W]
+                np.subtract(current,yplane[:FOOT],out=delta,dtype="int16")
+                np.abs(delta, out=delta)
+                mae = float(delta.mean()) * 255/219
+                worst = max(worst, mae)
+                board_frames += 1
+                if mae>3.5 or np.count_nonzero(delta>56)>100:
+                    if bad_boards < 10:
+                        errors.append(f"主画面与脚本不符，第 {tick} 格，平均误差 {mae:.3f}")
+                    bad_boards += 1
                 i = bisect_right(starts, tick)-1
                 if i >= 0 and tick < cues[i]["sub_end"]:
                     if i != prior:
                         mask = np.asarray(design.caption(cues[i]["caption"],cues[i]["layout"]).convert("L")) > 128
                         prior = i
-                    y = fr.to_ndarray(format="yuv420p")[FOOT:H,:W]
-                    actual = y > 131
+                    actual = yplane[FOOT:] > 131
                     dice = 2*int(np.count_nonzero(actual & mask))/max(1, int(np.count_nonzero(actual))+int(np.count_nonzero(mask)))
                     smallest = min(smallest, dice)
                     if dice < .94:
-                        errors.append(f'{cues[i]["id"]} 硬字幕不符，帧 {frame_count}，重合分数 {dice:.4f}')
+                        if bad_captions < 10:
+                            errors.append(f'{cues[i]["id"]} 硬字幕不符，帧 {frame_count}，重合分数 {dice:.4f}')
+                        bad_captions += 1
                     seen.add(i)
                     if tick == cues[i]["start"]:
                         exact_starts.add(i)
                     tested += 1
-                elif i >= 0 and tick < cues[i]["end"]:
-                    y = fr.to_ndarray(format="yuv420p")[FOOT:H,:W]
-                    if np.count_nonzero(y > 131) > 20:
-                        errors.append(f'{cues[i]["id"]} 计划字幕已经结束，画面仍有残留字形')
-                    if tick == cues[i]["sub_end"]:
+                else:
+                    if np.count_nonzero(yplane[FOOT:] > 131) > 20:
+                        if bad_captions < 10:
+                            errors.append(f'应当清屏，画面仍有残留字形，帧 {frame_count}')
+                        bad_captions += 1
+                    if i >= 0 and tick < cues[i]["end"] and tick == cues[i]["sub_end"]:
                         exact_clear.add(i)
             prev, prev_time = fr, t
             frame_count += 1
         require(frame_count and (not st.frames or st.frames==frame_count), "解码帧数与容器不符")
         sample(prev,report["video_seconds"]+.0001)
+        report["decoded_grid"] = grid.finish(st.duration, plan["ticks"] if plan else None)
+        if design and upcoming is not None:
+            errors.append(f"末尾缺少计划画面，第 {upcoming[0]} 格")
     if expected:
         errors.append(f"缺少动作画面 {sorted(expected)[:20]}")
     if key_targets-keyframes:
@@ -316,8 +442,9 @@ def video(args, plan, subs, report, errors, out, design):
         require(shots == len(anchors), "抽帧数量不足")
         tab(out / "sheets.csv", rows)
     report.update(decoded_video_frames=frame_count, key_targets=len(key_targets), sampled_scenes=shots,
+                  checked_board_frames=board_frames, bad_board_frames=bad_boards, bad_caption_frames=bad_captions,
                   hard_caption_cues=len({cues[i]["id"] for i in seen}), hard_caption_states=len(seen),
-                  action_count=step_total, checked_action_frames=comparisons, maximum_board_mae=round(worst,4) if comparisons else None,
+                  action_count=step_total, checked_action_frames=comparisons, maximum_board_mae=round(worst,4) if board_frames else None,
                   hard_caption_frames=tested, caption_starts=len(exact_starts),
                   caption_clear_events=len(exact_clear), minimum_caption_dice=smallest if tested else None)
 
@@ -327,6 +454,8 @@ def main():
     cli.add_argument("movie", type=Path)
     cli.add_argument("out", type=Path, help="新建技术检验目录")
     cli.add_argument("--srt", type=Path, help="默认查找与 MP4 同名的字幕")
+    cli.add_argument("--sync", action="store_true", help="用逐句 WAV 估算声音偏移和每段字幕相对发声的时间，输出 sync.csv")
+    cli.add_argument("--mobile", action="store_true", help="旧片也严格采用本技能的手机交付规格，有工程与渲染记录时自动启用")
     cli.add_argument("--timeline", type=Path, help="逐句核对需要 timeline.json 和对应 WAV")
     cli.add_argument("--ffmpeg", type=Path)
     cli.add_argument("--font", type=Path, help="校对本工具生成的硬字幕时传入渲染所用字体")
@@ -341,7 +470,7 @@ def main():
     subs = parse_srt(path) if args.srt or plan or path.is_file() else []
     errors = []
     report = {"movie_sha256":sha(args.movie), "mode":"与单句母带比对" if plan else "仅成片技术检查", "errors":errors,
-              "limitations":"数值检查不判断发音、原文准确性或教学效果。需另行回听、看图和核对报告。"}
+              "limitations":"技术检查不能判断读音、语义、原文准确性或播放器的实际表现。仍需回听、看图、直开 MP4 和真机复核。"}
     receipt = args.movie.parent / "render.json"
     design = None
     if plan and receipt.is_file():
@@ -352,15 +481,41 @@ def main():
         font = find_font(args.font)
         require(sha(font) == data["font_sha256"], "请用 --font 指定生成该片时的同一字体文件")
         design = Design(font)
+        page = args.movie.parent / "study.html"
+        if data.get("study_sha256") and (not page.is_file() or sha(page) != data["study_sha256"]):
+            errors.append("配套学习页缺失或与渲染版本不符")
     with output(args.out) as out:
         probe(args.movie, plan, subs, report, errors)
+        report["mobile"] = inspect_movie(args.movie, plan["ticks"] if plan else None)
         listen(args, plan, subs, report, errors, out)
         video(args, plan, subs, report, errors, out, design)
-        report["status"] = "失败" if errors else ("有技术提示" if report["audio_warnings"] else "技术检查通过")
+        issues = list(dict.fromkeys(report["mobile"]["errors"] + report["decoded_grid"]["errors"]))
+        report["mobile_issues"] = issues
+        if args.mobile or design:
+            errors.extend(issues)
+        alerts = report["audio_warnings"] or issues or report.get("sync",{}).get("review_parts")
+        missing = []
+        if not plan:
+            missing.append("未与逐句 WAV 和计划字幕对位")
+        if not design:
+            missing.append("无配套时间轴或渲染凭据，未按模板逐帧核对主图和硬字幕")
+        if not args.sync:
+            missing.append("未估算发声点和波形延迟")
+        report["unchecked"] = missing
+        passed = "技术检查通过" if design else "已查项目通过，覆盖有限"
+        report["status"] = "失败" if errors else ("有技术提示" if alerts else passed)
         write(out / "report.json", report)
     print(f'{report["status"]} · {report["decoded_video_frames"]} 帧 · {report["compared_wavs"]} 句波形比对 · {report["hard_caption_cues"]} 句硬字幕比对。')
     if report["action_count"]:
         print(f'共 {report["action_count"]} 个分步标记，比对 {report["checked_action_frames"]} 帧动作画面、{report["hard_caption_states"]} 个硬字幕状态。')
+    print(f'解码最大帧跨度 {report["decoded_grid"]["max_span_s"]:.6f} 秒，主画面比对 {report["checked_board_frames"]} 帧。')
+    if args.sync:
+        check = report["sync"]
+        print(f'发声位置候选 {check["measured_parts"]}/{check["parts"]} 段，标记 {check["review_parts"]} 段优先回听，详见 sync.csv。')
+    if report["mobile_issues"]:
+        print("本技能的手机规格有待核对项，请查看 report.json 的 mobile_issues。")
+    for note in report["unchecked"]:
+        print(note)
     print(report["limitations"])
     if errors:
         raise SystemExit(f"发现 {len(errors)} 个问题，请查看 {args.out / 'report.json'}")

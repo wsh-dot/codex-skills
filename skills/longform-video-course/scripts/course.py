@@ -479,6 +479,18 @@ def build(args):
                         if not recorded:
                             rest(3 if i else 6)
                         line["speech"] = pos
+                        if "onset_ms" in q:
+                            require(q["timing_sha256"] == fingerprint, f'{q["id"]} 录音已更换，请重新核对首个发声点')
+                            ms = q["onset_ms"]
+                            require(ms*RATE < n*1000, f'{q["id"]} 首个发声点超出录音时长')
+                            # 不裁掉 WAV 中的前导静音。取离发声点最近一格的前一格，最早从原录音开始。
+                            line["start"] = pos + max(0,(ms*FPS+500)//1000-1)
+                            if plan["cues"] and plan["cues"][-1]["chapter"]==ch["id"]:
+                                prev = plan["cues"][-1]
+                                # 连续讲解让旧字幕保持至切换点。明确要求清屏的停顿继续留白。
+                                if prev["sub_end"]==prev["end"]:
+                                    prev["sub_end"] = line["start"]
+                                prev["end"] = line["start"]
                         length = (n + STEP - 1) // STEP
                         dest.writeframesraw(pcm + bytes((STEP*length - n)*2))
                         pos += length

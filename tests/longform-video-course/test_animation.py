@@ -111,7 +111,8 @@ def test(root, options):
     run(root,"verify.py","first/course.mp4","proof","--timeline","plan/timeline.json","--step-shots",*flags)
     report=read(root/"proof/report.json")
     assert report["hard_caption_states"]==len(list(subtitles(d["cues"])))
-    assert report["decoded_video_frames"]==d["ticks"]
+    assert report["decoded_video_frames"]==report["checked_board_frames"]==d["ticks"]
+    assert not report["mobile_issues"] and not report["decoded_grid"]["off_grid"]
     assert report["checked_action_frames"]>=report["action_count"]>0
     assert report["compared_wavs"]==5 and report["hard_caption_cues"]==5 and not report["errors"]
     # 真正解码相邻两帧，观察 6 ÷ 8 的左缘。不能因补出 75% 而重排。
@@ -139,7 +140,7 @@ def test(root, options):
     assert len(list((root/"cache").glob("*.mp4")))==3
     assert (root/"first/course.mp4").read_bytes()!=(root/"second/course.mp4").read_bytes()
     run(root,"pilot.py","build","sample.json","sample","--scenes","input",*flags)
-    assert (root/"sample/pilot.html").is_file()
+    assert 'href="clip/course.mp4"' in (root/"sample/pilot.html").read_text(encoding="utf8")
     receipt=read(root/"sample/clip/render.json")
     notes=dict(version=1,movie=receipt["movie_sha256"],timeline=receipt["timeline_sha256"],
                checks={k:dict(verdict="pending",tick=0,note="") for k in ("silent","sound","phone")})

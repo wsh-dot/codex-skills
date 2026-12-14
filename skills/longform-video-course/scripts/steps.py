@@ -90,8 +90,11 @@ def check_cue(q, stage, state, folder):
         require(not stage and "image" in beats[0], f"{key} 首步须有图片，图片与 stage 只能选一种")
     timed = beats[1:]
     manual = "timing_sha256" in q or any("ms" in b for b in timed)
+    if "onset_ms" in q:
+        require(type(q["onset_ms"]) is int and q["onset_ms"]>=0 and "timing_sha256" in q,
+                f"{key} 首个发声点 onset_ms 需用非负整数毫秒并绑定 timing_sha256")
     if manual:
-        require(timed and re.fullmatch("[0-9a-f]{64}", str(q.get("timing_sha256",""))) and
+        require((timed or "onset_ms" in q) and re.fullmatch("[0-9a-f]{64}", str(q.get("timing_sha256",""))) and
                 all(type(b.get("ms")) is int and b["ms"] >= 0 for b in timed),
                 f"{key} 内嵌 ms 需同时写入 timing_sha256 和首步之后的全部时间，或用 align.py 生成时间表")
     texts = []

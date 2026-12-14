@@ -92,6 +92,10 @@ def test(root, options):
     counts = [r[k] for k in ("chapter_count", "compared_wavs", "hard_caption_cues", "exported_clips")]
     if r["errors"] or counts != [2,5,5,1]:
         raise AssertionError(r)
+    if (r["mobile_issues"] or r["decoded_grid"]["count"] != revised["ticks"]
+            or r["checked_board_frames"] != revised["ticks"] or r["bad_board_frames"]
+            or r["mobile"]["video"]["max_span_s"] != 1/24):
+        raise AssertionError("普通两章课、静止画面和自测停顿也须逐格输出并检查")
     run(root, "listen.py", "检验")
     if not (root / "检验" / "listen.html").is_file():
         raise AssertionError("没有生成听校页")

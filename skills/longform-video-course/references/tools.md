@@ -22,6 +22,7 @@ python -B -X utf8 "$S/scripts/course.py" --help
 | 渲染 | 带 libx264 的 PyAV、Pillow、fontTools、中文字体和能编码 AAC 的 FFmpeg。 |
 | 成片检验 | PyAV 16 或具备 `chapters()` 接口的兼容版本、NumPy 和 FFmpeg。抽帧、硬字幕检查加 Pillow，硬字幕检查还需原字体和 fontTools。 |
 | 关键词时间表、样片 | 手工填时间只需标准库。自动定位需 faster-whisper 和本地识别模型。样片还需渲染和成片检验依赖。 |
+| 手机交付检查 | `mobile.py` 扫包用 PyAV 16。加 `--browser` 时另需 Playwright 的 Python 包、Pillow、NumPy 和本机支持 H.264 的 Chrome 或 Edge。 |
 | 听校页 | 基础版只需 Python 标准库，自动转写另需 faster-whisper 及本地模型。 |
 
 这里实测过 Python 3.12、PyMuPDF 1.26、PyAV 16、Pillow 10、NumPy 1.26、fontTools 4、ONNX Runtime 1.20、pypinyin 0.55 和 faster-whisper 1.2。这些是测试组合，可以使用其他兼容版本。
@@ -31,6 +32,8 @@ python -B -X utf8 "$S/scripts/course.py" --help
 使用便携版 FFmpeg 时，将 `$env:FFMPEG_EXE` 指向已核实的可执行文件，用 `& $env:FFMPEG_EXE -version` 验证。若当前 Python 环境已安装 `imageio-ffmpeg`，也可用 `python -c "import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())"` 定位。命令行能找到同名批处理文件时，仍要检查它指向的程序是否存在。
 
 ## 2. 只有旧片，先检查
+
+若反馈手机播放错位，先看 [手机直放排查与验收](mobile.md)。用 `mobile.py` 扫包，保存旧片结果。再用下面的命令解码。旧片不符合本工具的手机交付规格时，`verify.py` 会给出 `mobile_issues` 提示，加 `--mobile` 可要求严格通过。
 
 ```powershell
 python -B -X utf8 "$S/scripts/verify.py" "原版.mp4" "旧片技术检查" --srt "旧字幕.srt" --shots --clips 1 3
@@ -64,6 +67,7 @@ python -B -X utf8 "$S/scripts/course.py" check "样课.json"
 - 单句可选 `pinyin`，写成空格分开的完整拼音序列，每个汉字一个音节，不含标点，轻声用 5，ü 用 v。例如口播“请看图一。”可写 `"qing3 kan4 tu2 yi1"`。它比词组表优先。中文合成器要求 `spoken` 使用汉字与常规标点，特殊英文读法可用外部录音。
 - 文字画面用 `heading` 和可选 `detail`。简单比较可加 `bars`，见样课。`max` 为共同量程，`unit` 给单位，每组 `rows` 最多三项，数值从零起且不超过量程。坐标复杂或需要负值时用自绘图。
 - 自定义画面用 `frames` 替代 `heading/detail/bars`。例如 `[{"tick":0,"image":"图/空白网格.png"},{"tick":18,"image":"图/选中两块.png"}]`。第一帧从句子画面起点 0 开始，后续点严格增加且小于本句字幕时长，单位为 1/24 秒。原图等比放入 1676 × 532 的区域，外框自带场景标题与字幕。帧数按推理步骤决定，不必为长停留生成重复图。
+- 句子可用 `onset_ms` 标记首个音节在 WAV 中的位置，单位为毫秒。需填写同句 `timing_sha256`，其余动作时间也在该句手工填写。见 [手机同步与首字入场](mobile.md)。
 - 普通停顿 `pause` 是额外时钟格。若设 `"quiz": true`，预留足够思考和暂停时间，至少 12 格。答案放在同章下一句，避免预先写进题页、题干或前句依据。
 - `retired` 是待删旧句 ID 到具体理由的对象。先核实删除是本次任务允许的，再填理由。传了 `--baseline` 时少一个旧 ID 或理由对不上都会报错。纯校音保留整个旧句集合。
 
@@ -97,11 +101,14 @@ python -B -X utf8 "$S/scripts/listen.py" "检验1"
 
 - `计划1` 中的 `timeline.json` 是内部索引，`course.wav` 是全片连续母带。`course.srt` 与 `chapters.ffmeta` 来自同一时间轴。`duration.csv` 按章分开列出片头、录音、补零、其他间隔和总长，传入旧计划时还会列出净变化。不要手改生成物来修内容。
 - `成片1` 的 `course.mp4`、`course.srt`、`study.html` 放在一起即可离线学习。`render.json` 是工程核验凭据。学习页使用 MP4 中的硬字幕，支持章节选择、讲稿检索、倍速、自测暂停、原文定位和课后材料。默认无需网络，也不复制 PDF。仅在有权随附原文且符合任务范围时给 `render.py` 添加 `--include-pdf`，会核对指纹、复制 `source.pdf` 并添加页码跳转。部分外部阅读器可能忽略 `#page=`，保留可手动回查的物理页。开启自测暂停时，课后材料在自测结束后显示。分步课还会等到讲至末句，开启复习全文可预览。
-- `--step-shots` 会按每步结束前的画面取样，替代按场景取样。`hard_caption_cues` 是原句数，`hard_caption_states` 是字幕状态数，`checked_action_frames` 是实际与参考画面比对的帧数。
+- `--step-shots` 会按每步结束前的画面取样，替代按场景取样。`hard_caption_cues` 是原句数，`hard_caption_states` 是字幕状态数，`checked_action_frames` 统计动作采样点。`checked_board_frames` 统计逐帧比对的主画面，包含静止和清屏段。在时间轴和渲染凭据齐备时应等于 `decoded_video_frames` 和计划格数。
+- 加 `--sync` 时需提供 `--timeline` 和逐句 WAV。`sync.csv` 给出每段字幕的起声候选、估计偏移和回听提示。样片自动生成这份表。
 - `检验1/report.json` 给出实测指标，`decoded.csv` 给出逐句音频指标。`--shots` 导出每个场景的一张实际采样图，合并成缩略图表并附位置索引。`--clips q01 q03` 只导出指定句，`--clips "*"` 会保存每句音频。两小时课程的整段 24 kHz PCM16 约 346 MB，另计原音、缓存、解码片段和图帧空间。
 - `检验1/listen.html` 与 `clips` 目录配套。逐句听辨，可导出 JSON 记录。恢复要求同一成片指纹、同一片段集合和顺序。使用离线转写时可运行 `python -B -X utf8 "$S/scripts/listen.py" "检验1" --name "转写听校.html" --model "$asrModel"`，其中 `$asrModel` 为已就绪、含 `model.bin` 的 faster-whisper 中文或多语模型目录。转写读的是从成片导出的声音，默认不向识别器提供标准答案。
 - 只有 `--timeline` 加上对应的单句 WAV、外置 SRT 才能比对原音与字幕。只有本渲染器生成的对应 `render.json`、相同字体和时间轴齐备时，才做硬字幕字形比对。报告为 0 的检查不要说做过。`.95` 波形相关系数和 `.94` 字形重合分数是该流程的排查阈值，不是语言和教学质量评分。背景音乐、母带处理、字体变化、外部版式需要专门的复核方式。
 - 旧工程如已有整数时间表，可以在独立目录生成兼容的 `timeline.json`。保留 `fps=24`、`rate=24000`、`ticks`、章节数组 `id/title/start/end` 与句子数组 `id/chapter/scene/start/speech/samples/stop/sub_end/end/caption/wav/sha256`。章标标题必须与 MP4 完全匹配，句时间使用相对整片的绝对格数，`samples` 记 WAV 有效采样数，`wav` 相对时间轴目录。缺少这些证据就用旧片模式。
+
+`render.py` 默认给所有章节输出 24 fps 恒定帧率，封装后重新扫包。`verify.py` 提供时间轴且找到渲染凭据时，自动严格检查手机交付规格。再按 [独立实播](mobile.md) 用最终 MP4 做倍速、横竖屏回拖和真机检查。
 
 ## 5. 改动后再出一版
 

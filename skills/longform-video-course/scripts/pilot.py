@@ -26,6 +26,9 @@ def summary(root):
             and sha(plan/"timeline.json")==receipt["timeline_sha256"]
             and sha(clip/"course.srt")==sha(plan/"course.srt"),"样片、字幕、时间轴或报告已变化，请重新检验")
     require(not report["errors"] and report["compared_wavs"]==report["hard_caption_cues"]==len(timeline["cues"])
+            and report.get("mobile_issues")==[]
+            and report.get("sync",{}).get("parts")==report["hard_caption_states"]
+            and report.get("checked_board_frames")==report["decoded_video_frames"]==timeline["ticks"]
             and (not report["action_count"] or report["checked_action_frames"]>=report["action_count"]),
             "技术检查缺项或失败，先查看 check/report.json")
     points=[]
@@ -40,7 +43,7 @@ def summary(root):
                     end=q["start"]+actions[i+1]["tick"] if i+1<len(actions) else q["sub_end"]))
     return dict(version=1,title=timeline["title"],fps=FPS,ticks=timeline["ticks"],movie=report["movie_sha256"],
                 timeline=receipt["timeline_sha256"],scenes=timeline["sample_scenes"],status=report["status"],
-                warnings=report["audio_warnings"],sentences=len(timeline["cues"]),captions=report["hard_caption_states"],
+                warnings=report["audio_warnings"],sync_reviews=report["sync"]["review_parts"],sentences=len(timeline["cues"]),captions=report["hard_caption_states"],
                 frames=report["decoded_video_frames"],checked=report["checked_action_frames"],points=points)
 
 
@@ -53,14 +56,14 @@ def build(args):
     invoke("course","plan",args.manifest,plan,"--scenes",*args.scenes,*opts(["voices","timings"]))
     invoke("render",plan,clip,*opts(["font","ffmpeg","cache"]))
     invoke("verify",clip/"course.mp4",check,"--timeline",plan/"timeline.json",
-           "--step-shots","--clips","*",*opts(["font","ffmpeg"]))
+           "--step-shots","--sync","--clips","*",*opts(["font","ffmpeg"]))
     data=summary(root)
     safe=json.dumps(data, ensure_ascii=False, separators=(",",":")).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
     template=(HERE.parent/"assets"/"pilot.html").read_text(encoding="utf8")
     require(template.count("__PILOT_DATA__")==1,"样片验收模板缺失")
     write(root/"pilot.html",template.replace("__PILOT_DATA__",safe))
     print(f'样片 {len(data["scenes"])} 个场景，{len(data["points"])} 个定位点，{data["ticks"]/FPS:.2f} 秒。')
-    print(f'请打开 {root / "pilot.html"} 做静音、带声与窄屏检查。技术通过不会自动勾选观看结论。')
+    print(f'请打开 {root / "pilot.html"} 做静音、带声与窄屏检查。再单独播放 clip/course.mp4，窄屏模拟不代表真机验收。')
 
 
 def validate(data, notes):

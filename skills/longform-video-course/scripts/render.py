@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 
 import board
+from mobile import PROFILE, inspect_movie
 from steps import subtitles
 from course import (FPS, digest, metadata, output, read, require, run, sha, srt, write)
 
@@ -162,6 +163,9 @@ def ease(x):
 
 def chapter_frames(design, plan, ch, index, cues, root):
     intro = ch["body"] - ch["start"]
+    if not intro and cues[0]["start"] > ch["start"]:
+        from PIL import Image
+        yield 0, Image.new("RGB", (W, H), INK), True
     if intro:
         points = list(range(0, min(19, intro), 2))
         for k in points:
@@ -188,7 +192,7 @@ def chapter_frames(design, plan, ch, index, cues, root):
             im.paste(cap, (0, FOOT))
             yield start + k, im, k == 0
 
-def encode(path, frames, total, continuous=False):
+def encode(path, frames, total):
     import av
     pending = {}
     with av.open(str(path), "w", options={"video_track_timescale": "24000"}) as sink:
@@ -206,11 +210,10 @@ def encode(path, frames, total, continuous=False):
             k, im, key = item
             require(0 <= k < end <= total, f"图帧时间不连续 {k} 到 {end}")
             frame = av.VideoFrame.from_image(im).reformat(format="yuv420p")
-            # 大间隔变帧率素材在部分浏览器会跨过短动作。分步章节保持恒定帧距。
-            # 停留段只绘制、转色一次，复用同一帧的像素，不缓存整章图像。
-            for t in (range(k,end) if continuous else [k]):
+            # 只绘制一次，再逐格送入编码器。普通讲解、留白和自测也不能留下数秒的帧距。
+            for t in range(k, end):
                 frame.pts, frame.time_base = t, TB
-                pending[t] = 1 if continuous else end-k
+                pending[t] = 1
                 frame.pict_type = av.video.frame.PictureType.I if key and t==k else av.video.frame.PictureType.NONE
                 for packet in st.encode(frame):
                     push(packet)
@@ -220,9 +223,6 @@ def encode(path, frames, total, continuous=False):
         for item in frames:
             send(prev, item[0])
             prev = item
-        if prev[0] < total-1:
-            send(prev, total-1)
-            prev = (total-1, prev[1], False)
         send(prev, total)
         for packet in st.encode(None):
             push(packet)
@@ -233,7 +233,7 @@ def encode(path, frames, total, continuous=False):
         prev = 0
         for p in f.demux(st):
             if p.size:
-                require(prev == p.pts and p.duration > 0, "章内帧时间戳不连续")
+                require(prev == p.pts and p.duration * st.time_base == TB, "章内帧时间戳或帧距异常")
                 prev = p.pts + p.duration
         require(prev * st.time_base == total * TB, "末帧时长丢失")
 
@@ -287,14 +287,14 @@ def main():
     by_ch = defaultdict(list)
     for q in plan["cues"]:
         by_ch[q["chapter"]].append(q)
-        if q.get("actions"):
-            require(sha(root / q["wav"])==q["sha256"], f'{q["id"]} 关键词绑定的音频已更换，请重新定位')
+        if q.get("actions") or "onset_ms" in q:
+            require(sha(root / q["wav"])==q["sha256"], f'{q["id"]} 时间标记绑定的音频已更换，请重新定位')
         for a in q.get("frames", []):
             require(sha(root / a["image"]) == a["sha256"], f'{q["id"]} 图帧已变化，请重跑 plan')
     cache = (args.cache or root / "render-cache").resolve()
     cache.mkdir(parents=True, exist_ok=True)
     font_sha = sha(font)
-    generation = [sha(__file__), sha(board.__file__), sha(Path(__file__).with_name("steps.py")), av.__version__, PIL.__version__, font_sha, FPS, plan["title"], len(plan["chapters"])]
+    generation = [PROFILE, sha(__file__), sha(board.__file__), sha(Path(__file__).with_name("steps.py")), av.__version__, PIL.__version__, font_sha, FPS, plan["title"], len(plan["chapters"])]
     concat = ["ffconcat version 1.0"]
     with output(args.out) as out, tempfile.TemporaryDirectory(dir=cache) as work:
         tmp = Path(work)
@@ -302,14 +302,13 @@ def main():
             cues = by_ch[ch["id"]]
             total = ch["end"] - ch["start"]
             track = [[q["start"]-ch["start"], q["sub_end"]-q["start"], q["end"]-q["start"], q["caption"], q["visual"]] for q in cues]
-            continuous = any(q.get("stage") or q.get("actions") for q in cues)
-            key = digest([generation, i, ch["title"], total, ch["body"]-ch["start"], continuous, track])
+            key = digest([generation, i, ch["title"], total, ch["body"]-ch["start"], track])
             path, meta = cache / (key + ".mp4"), cache / (key + ".json")
             cached = path.is_file() and meta.is_file() and read(meta).get("sha256") == sha(path)
             if not cached:
                 part = tmp / "writing.mp4"
                 frames = chapter_frames(design, plan, ch, i, cues, root)
-                encode(part, frames, total, continuous)
+                encode(part, frames, total)
                 write(tmp / "writing.json", dict(sha256=sha(part)))
                 os.replace(part, path)
                 os.replace(tmp / "writing.json", meta)
@@ -329,15 +328,15 @@ def main():
             require(subprocess.run(cmd, cwd=cache).returncode == 0, "音画封装失败")
         finally:
             Path(f.name).unlink(missing_ok=True)
-        with av.open(str(out / "course.mp4")) as movie:
-            for st in (movie.streams.video[0], movie.streams.audio[0]):
-                require(abs(float(st.duration * st.time_base) - plan["ticks"]/FPS) <= .04, "成片时长与时间轴不吻合")
+        media = inspect_movie(out / "course.mp4", plan["ticks"])
+        require(not media["errors"], "成片封装检查失败，" + "、".join(media["errors"]))
         shutil.copyfile(root / "course.srt", out / "course.srt")
         if original:
             shutil.copyfile(original, out / "source.pdf")
             require(sha(out / "source.pdf") == plan["source_sha256"], "学习页原文副本指纹异常")
         write(out / "study.html", study(plan, bool(original)))
-        write(out / "render.json", {"font_sha256":font_sha, "timeline_sha256":sha(root / "timeline.json"),
+        write(out / "render.json", {"profile":PROFILE, "frames":media["video"]["count"],
+                                    "audio":media["audio"], "font_sha256":font_sha, "study_sha256":sha(out / "study.html"), "timeline_sha256":sha(root / "timeline.json"),
                                     "movie_sha256":sha(out / "course.mp4"), "renderer_sha256":sha(__file__),
                                     "board_sha256":sha(board.__file__), "steps_sha256":sha(Path(__file__).with_name("steps.py"))})
     print(f"已生成 {args.out}，请用 verify.py 核验成片并回听。")

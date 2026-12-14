@@ -31,7 +31,7 @@ label{font-size:14px}textarea{margin:8px 0 10px;width:100%;min-height:93px;resiz
 @media(max-width:1020px){.layout{grid-template-columns:1fr;gap:10px}aside{padding:14px 0 0;border-left:0;border-top:1px solid var(--line)}#question{min-height:0}#read{margin-bottom:3px}#stage.phone{margin:24px 0}}
 @media(max-width:640px){main{padding:0 14px 20px}header{gap:5px}nav{gap:4px;margin-top:14px}nav button{font-size:14px;padding:7px 9px}nav span{display:none}#progress{margin-left:0;flex-basis:100%}h1{margin-top:18px;font-size:23px}.tools{gap:4px;padding:6px 8px}.tools button{font-size:13px;padding:4px}#clock{font-size:12px}.footer{gap:8px}.row{gap:8px}#stage.phone{margin:0;border-radius:0}}
 </style></head><body><main>
-<header><span>长视频精读课　 /　 样片验收</span><div class="row"><a href="clip/study.html" target="_blank" rel="noopener">试用学习页 ↗</a><a href="check/report.json" target="_blank" rel="noopener">技术报告 ↗</a></div></header>
+<header><span>长视频精读课　 /　 样片验收</span><div class="row"><a href="clip/course.mp4" target="_blank" rel="noopener">直开 MP4 ↗</a><a href="clip/study.html" target="_blank" rel="noopener">试用学习页 ↗</a><a href="check/sync.csv" download>起声核对表 ↓</a><a href="check/report.json" target="_blank" rel="noopener">技术报告 ↗</a></div></header>
 <h1 id="title"></h1><div id="report"></div>
 <nav aria-label="检查方式"><button data-mode="silent"><span>01</span>静音看图</button><button data-mode="sound"><span>02</span>带声同步</button><button data-mode="phone"><span>03</span>窄屏阅读</button><output id="progress"></output></nav>
 <div class="layout"><section aria-label="试播">
@@ -58,7 +58,7 @@ const $=id=>document.getElementById(id),data=JSON.parse($("data").textContent),v
 const info={
  silent:["静音看图","没有声音时，能看懂输入怎样变成输出吗？检查突跳、遮挡与答案提前出现。","暂停后点右侧时间，逐步检查同一对象的位置和变化。"],
  sound:["带声同步","听到关键数字、单位或否定词时，图形和字幕是否同时到位？遮住画面再听一次。","重点回听数字、术语和跨句衔接。遮住画面也会暂时收起提示。"],
- phone:["窄屏阅读","画面缩到手机宽度后，符号、单位和小数点能否看清？结果的停留时间够吗？","视频区域最大 390 像素宽。这里模拟窄屏，未测试手机实机。"]};
+ phone:["窄屏阅读","画面缩到手机宽度后，符号、单位和小数点能否看清？结果的停留时间够吗？","这里仅模拟 390 像素窄屏。再点“直开 MP4”检查连播和回拖，真机结果另记。"]};
 const keys=Object.keys(info);
 let checks=Object.fromEntries(keys.map(k=>[k,{verdict:"pending",tick:0,note:""}]));
 let mode="silent",hidden=false,active=-1,anim=null;
@@ -98,7 +98,7 @@ function select(k){
 }
 $("title").textContent=document.title=data.title+" · 样片";
 $("origin").textContent=data.movie.slice(0,12);
-$("report").textContent=[data.status,fmt(data.ticks),data.sentences+" 句口播",data.captions+" 个字幕状态",data.checked+" 帧动作比对"].join("　·　");
+$("report").textContent=[data.status,fmt(data.ticks),data.sentences+" 句口播",data.captions+" 个字幕状态",data.checked+" 帧动作比对",data.sync_reviews+" 段起声待复听"].join("　·　");
 $("count").textContent=data.points.length+" 处";$("seek").max=data.ticks/data.fps;
 data.points.forEach((p,i)=>{
  const b=document.createElement("button"),t=document.createElement("time"),s=document.createElement("span");

@@ -52,7 +52,7 @@ else
 fi
 ```
 
-本版 ZIP 的 SHA-256 为 `c778e5619c62cc57bf7f5c8a8bdb0ebaba536ada6665366460aeb276a2298865`。Windows 可用 `Get-FileHash ./longform-video-course.zip` 核对。安装后在新会话里输入 `$longform-video-course`。
+本版 ZIP 的 SHA-256 为 `d71cbc39cdbb81e363ce153cd2af9930b1a0717bec28d51f6dde3ae2d785e994`。Windows 可用 `Get-FileHash ./longform-video-course.zip` 核对。安装后在新会话里输入 `$longform-video-course`。
 
 ## 从实际任务开始
 
@@ -74,6 +74,23 @@ fi
 回听新录音前后的过渡，给我新旧时间对照和时长变化原因。
 ```
 
+**手机上字幕或画面先跳到下一句**
+
+```text
+请用 $longform-video-course 排查这支 MP4。手机相册直接播放时，
+约 15 秒处声音还在讲条件，画面和字幕已经到了下一个问题。
+保留原件，先核对音轨、真实显示帧和句内触发点，再看连续播放和回拖。
+把文件检查、浏览器抽测和手机实测分开记录。
+```
+
+在技能文件夹中可直接运行下列命令，改用自己的原片和出现问题的秒数。报告目录应当尚不存在。
+
+```shell
+python -B -X utf8 scripts/mobile.py course.mp4 mobile-check --at 15
+```
+
+只扫包需 PyAV 16。可加 `--browser` 和本机 Chrome 或 Edge 可执行文件路径，离线检查横竖屏、倍速和跨章。另需 Python 的 Playwright、NumPy 和 Pillow。文件核验及浏览器抽测各有边界，手机实测另填 `device.csv`。查看 [问题分流、修复与验收细则](../skills/longform-video-course/references/mobile.md)。
+
 **只做审校**
 
 ```text
@@ -88,7 +105,7 @@ fi
 - 只检查示例清单需要 Python 3.10 或更新版本。进入技能目录后运行 `python -B -X utf8 scripts/course.py check assets/example.json`。整句算例为 2 章、5 句、4 条依据。改用 `assets/animated.example.json` 检查分步版，预计显示 2 章、5 句、7 条依据。两个教学算例均未绑定 PDF。
 - 建档、渲染和验收使用 PyMuPDF、PyAV、NumPy、Pillow、fontTools、FFmpeg 及能显示所需字形的字体。在项目虚拟环境中可按需安装 `python -m pip install PyMuPDF "av>=16" numpy Pillow fonttools`。另外准备 FFmpeg 可执行文件，必要时用 `--ffmpeg` 和 `--font` 指定路径。
 - 已有逐句 WAV 时可跳过合成。可选普通话适配器使用本地 Kokoro 多语模型、onnxruntime 和 pypinyin。可选转写使用 faster-whisper 和本地识别模型。ZIP 不含模型、字体、原报告和真实课程音视频。
-- 从 Git 克隆了整个仓库的读者，还可在仓库根目录执行 `python -B -X utf8 tests/longform-video-course/test_workflow.py`。只用标准库即可测试计时、覆盖、重录和漏句检查。同一目录下的 `test_animation.py` 检查关键词、同帧冲突、旧录音误用和自测答案的显示时机。两套测试均可加 `--media` 实际生成视频并解码。新版还检查追加答案前后的等式位置、章节缓存及验收记录绑定。
+- 从 Git 克隆了整个仓库的读者，还可在仓库根目录执行 `python -B -X utf8 tests/longform-video-course/test_workflow.py`。只用标准库即可测试计时、覆盖、重录和漏句检查。同一目录下的 `test_animation.py` 检查关键词、同帧冲突、旧录音误用和自测答案的显示时机。`test_mobile.py` 验证停留帧距、时钟和跳转，在媒体测试中故意加入时长相同的稀疏帧、错误主图、错误字幕和延迟声音。三套测试均可加 `--media` 实际生成视频并解码。新版还检查追加答案前后的等式位置、章节缓存及验收记录绑定。
 
 ## 验收时看哪些证据
 
@@ -99,6 +116,8 @@ fi
 | 听起来是否准确 | 从最终成片导出的片段、`listen.html` 的盲听记录及数字、多音字、停顿核对 |
 | 结果是否提前出现 | `steps.csv` 中的词首、时间码和字幕，对照样片与学习页的暂停、搜索和回拖 |
 | 是否已经看过样片 | `pilot.html` 导出的静音、带声、窄屏记录，可用 `pilot.py review` 校验对应版本和待改项 |
+| 字幕何时跟上口播 | `verify.py --sync` 结合时间轴和逐句 WAV 生成 `sync.csv`，标出估计起声点、波形偏移和待复听项 |
+| 手机直放是否提前 | `mobile.json` 的实测最大帧跨度、浏览器实播与跳转结果，`callbacks.csv` 的时钟记录，以及在目标设备上填写的 `device.csv` |
 | 有没有错位或串音 | `report.json` 的实测时长、章节数、逐句音频对位与适用版式下的字幕字形对照 |
 
 这套工具曾用于复核一门 12 章、225 个场景、1,196 句的近两小时中文课程。将音频与原 WAV 比对能发现错位，发音与语义仍需回听。仅有 MP4 和 SRT 时会收窄技术检查范围，不能据此声称已核对整篇原文。
